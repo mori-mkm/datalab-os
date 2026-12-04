@@ -81,6 +81,26 @@ autenticação de usuários: o perfil `demo_sp` é fixo no servidor.
   "Not available for this run"; grafo de execução troca por modo. Evidência `workspace/evidence/analytics-001/`.
 - **Limitações:** narrativa só é exibida com veredito APPROVED; sem exportação; textos da UI em inglês.
 
-## 3. Atualização obrigatória ao entregar
+## 3. Funcionalidades da sprint ANALYTICS-002 (Analytics Workspace)
+
+Precondições comuns: as de §2 + Control Plane em build de produção apontando para a API
+(`scripts/start-local.ps1`, ou `NEXT_PUBLIC_API_URL` no build). Rotas = query string da página única:
+`?view=ask|explorer|analyses|history|ops|governance|diagnostics&run=<id>`. Evidências em
+`workspace/evidence/analytics-002/` (git-ignored), base `d415fec` + diff local, 04/12/2026, API :8010 / UI :3010.
+F10 (aba Analytics) foi **substituída** pelo Ask Data (sem duplicação).
+
+| ID | Funcionalidade / rota | Ação do usuário | Esperado | Observado (evidência) | Limitações |
+| --- | --- | --- | --- | --- | --- |
+| F11 | Shell + landing (`/`) | Abrir a app sem `run` | Ask Data com pergunta, sugestões, métrica, escopo, fonte, análises recentes; sidebar Workspace/Operations/Data Sources | demonstrada: `02_workspace_{1440,1366}.png`, sem overflow, sem erros de console | `replaceState`: Voltar do navegador não navega entre views |
+| F12 | Ask Data (`?view=ask`, `?run=<analytics>`) | Clicar sugestão ou digitar + Analyze | Etapas reais do grafo durante a run; resposta com KPIs, gráfico, tabela, interpretação, limites, revisão, fontes, SQL (expansível) | demonstrada: smoke 10/10 (`ui_smoke.json`, `ui_*.png`): out R$ 300,00/2, nov R$ 210,00/2, produto B > A, nov×out −R$ 90,00/−30,00%; valores da UI = artefatos da API (só formatados) | 3 intenções; textos da UI em inglês, dados em pt-BR |
+| F13 | Estados de exceção | RJ / sem ano / sem métrica / termo fora do vocabulário / mês sem dados / banco parado | Cartões distintos: Access denied, Needs clarification, Unsupported, No data, Database unavailable, Execution error, Rejected by review | demonstrada (exceto REJECTED e no_data ao vivo): `06_refused_rj_*.png`, `ui_no_year.png`, `ui_unsupported.png`, `10_db_unavailable_*.png`; REJECTED oculta números (teste `AnswerView.test.tsx`) | REJECTED só em teste unitário (a fixture não produz rejeição real) |
+| F14 | Data Explorer (`?view=explorer`) | Expandir view → Preview | Views autorizadas, colunas/tipos, badge de métrica; preview ≤20 linhas só para `orders_sp`/`products`, como `datalab_analyst_sp` | demonstrada: `03_explorer_preview_*.png`; `customers_sp` sem preview; nome fora da allowlist → 404 sem conexão (testes) | sem descrições de colunas na fonte; sem editor SQL |
+| F15 | Governance (`?view=governance`) | Abrir | Política configurada × observado na sessão × imposto pelo PostgreSQL (6 checks ao vivo) × não verificado; UC/Gateway marcados como não implementados | demonstrada: `04_governance_*.png`; com banco parado nada aparece como observado/imposto (`10_db_unavailable_governance.png`) | perfil fixo de demo, não é autenticação; superuser/BYPASSRLS/SELECT em tabela base são pré-condições do executor (falha fechada `unsafe_role` antes da observação), então só createrole/createdb/read-only podem aparecer como ✕; read-only é definido pelo executor, não por grant |
+| F16 | Analyses / History (`?view=analyses`, `?view=history`) | Filtrar, Open, Agent execution | Lista com tipo, pergunta/projeto, data, desfecho (`RunInfo.analytics_outcome`); reabrir = replay | demonstrada: `07_history_*.png`, `07b_reopened_from_analyses.png`; reabrir criou 0 runs (`evidence_up.json`) | runs anteriores a esta sprint sem `analytics_outcome` aparecem como Completed/Approved |
+| F17 | Agent Execution (`?view=ops`) | Run demo / Run real / Run real (leaky); abrir run analytics | Console anterior intacto; grafo conforme o modo; banner "Open this analysis in Ask Data" | demonstrada: real APPROVED, leaky REJECTED, demo completed sem veredito (`09_graph_ds_*.png`); grafo SQL `08_graph_sql_analytics_*.png` | — |
+| F18 | Diagnostics (`?view=diagnostics`) | Abrir / Refresh | API, LLM, banco analytics, contagem do grafo | demonstrada: `11_diagnostics_*.png` | — |
+| F19 | Exportar CSV (P2) | Export CSV numa resposta aprovada | Exatamente `answer.table`; RFC 4180; guarda contra fórmulas | implementada, testada em unidade (`lib/analytics.test.ts`) | só respostas APPROVED |
+
+## 4. Atualização obrigatória ao entregar
 
 Para cada entrada tocada, registrar: estado (`proposta`, `implementada não verificada`, `demonstrada`, `bloqueada`), caminho/endpoint real, comando ou ação de UI, evidência relativa, data e SHA/diff. Separar falhas do produto, ambiente de verificação e documentação desatualizada. Não marcar uma feature como demonstrada apenas por possuir testes unitários ou pelo relato do agente.

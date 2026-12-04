@@ -153,6 +153,7 @@ def test_v06_refused_questions_are_traceable_runs_without_query_or_numbers(servi
     info = service.run_sync("analytics", question=question)  # no DSN configured: no query may be attempted
     assert info.status == "completed" and info.review_verdict is None and info.error is None
     assert info.question == question and info.project_name == "analytics"
+    assert info.analytics_outcome == outcome
     assert set(info.artifacts) == {INTENT, ANSWER} == _files(settings, info.run_id)
     intent = _read(settings, info.run_id, INTENT)
     assert intent["outcome"] == outcome and intent["parser"] == "rules-v1" and intent["reason"]
@@ -327,6 +328,7 @@ def fake_db(settings, monkeypatch):
 def test_fake_db_comparison_run_is_approved_with_all_four_artifacts(service, fake_db):
     info = service.run_sync("analytics", question=Q_CMP)
     assert info.status == "completed" and info.review_verdict == "APPROVED"
+    assert info.analytics_outcome == "answered"
     assert set(info.artifacts) == ALL_FOUR == _files(fake_db, info.run_id)
     events = service.events(info.run_id)
     assert [e.node_id for e in events if e.event_type == "agent_started"] == [
@@ -395,7 +397,7 @@ def test_v08_wrong_database_row_order_is_rejected(service, fake_db):
 # ---------- V07 failures: no DSN / unreachable database ----------
 
 def _assert_error_run(service, settings, info, code: str) -> None:
-    assert info.status == "error" and info.review_verdict is None
+    assert info.status == "error" and info.review_verdict is None and info.analytics_outcome is None
     assert info.error.startswith(f"AnalyticsDbError: {code}: ")
     assert _files(settings, info.run_id) == {INTENT}  # no query, no answer
     events = service.events(info.run_id)
@@ -439,7 +441,12 @@ def test_api_analytics_run_validates_and_strips_question(client_for, settings):
 
 def test_old_run_json_without_question_still_loads():
     old = '{"run_id":"run_20260101_000000_abcd","mode":"real","project_name":"p","created_at":"2026-01-01T00:00:00Z"}'
-    assert RunInfo.model_validate_json(old).question is None
+    loaded = RunInfo.model_validate_json(old)
+    assert loaded.question is None and loaded.analytics_outcome is None
+
+
+def test_ds_run_has_no_analytics_outcome(service):
+    assert service.run_sync("demo").analytics_outcome is None
 
 
 def test_catalog_without_dsn_is_unavailable_not_an_error(client_for, settings):
@@ -451,7 +458,39 @@ def test_catalog_without_dsn_is_unavailable_not_an_error(client_for, settings):
                                "excluded": ["crm.customers.tax_id"],
                                "resources": ["analytics_sp.orders_sp", "analytics_sp.products"]}
     assert body["metric"] == {"id": "revenue", "label": "Receita", "definition": "sum(net_amount) where status = 'completed'",
-                              "period": "[start, end)", "currency": "BRL"}
+                              "period": "[start, end)", "currency": "BRL",
+                              "sources": ["analytics_sp.orders_sp", "analytics_sp.products"]}
+    assert body["observed"] is None and body["enforcement"] == []
+
+
+def test_catalog_unreachable_database_is_unavailable_not_an_error(client_for, settings):
+    settings.analytics_dsn = SecretStr("postgresql://datalab_analyst_sp:x@127.0.0.1:1/x?connect_timeout=2")
+    body = client_for(settings).get("/api/analytics/catalog").json()
+    assert (body["available"], body["error"], body["observed"], body["enforcement"]) == (False, "unavailable", None, [])
+
+
+BAD_PREVIEW = ["sales.orders", "analytics_sp.customers_sp", "..%2F", "analytics_sp.orders_sp;drop", "crm.customers"]
+
+
+@pytest.mark.parametrize("resource", BAD_PREVIEW)
+def test_preview_unknown_resource_is_404_without_touching_the_db(client_for, settings, monkeypatch, resource):
+    def no_io(*_a, **_k):
+        raise AssertionError("preview must not connect for an unknown resource")
+
+    monkeypatch.setattr(executor, "_session", no_io)
+    settings.analytics_dsn = SecretStr("postgresql://fake")
+    assert client_for(settings).get(f"/api/analytics/preview/{resource}").status_code == 404
+
+
+@pytest.mark.parametrize(("dsn", "code"), [(None, "not_configured"),
+                                           ("postgresql://u:x@127.0.0.1:1/x?connect_timeout=2", "unavailable")])
+def test_preview_without_database_is_200_unavailable(client_for, settings, dsn, code):
+    settings.analytics_dsn = dsn and SecretStr(dsn)
+    response = client_for(settings).get("/api/analytics/preview/analytics_sp.products")
+    assert response.status_code == 200
+    assert response.json() == {"resource": "analytics_sp.products", "available": False, "error": code, "columns": [],
+                               "rows": [], "row_count": 0, "truncated": False, "current_user": None,
+                               "sql": executor.PREVIEWS["analytics_sp.products"]}
 
 
 # ---------- V05 / V08 against the real test database ----------
@@ -529,6 +568,7 @@ def test_v05_november_vs_october_end_to_end(service, db_settings):
 def test_v06_month_without_data_is_no_data_without_numbers(service, db_settings):
     answer, _ = _answered(service, db_settings, "Qual foi a receita de setembro de 2026?")
     assert answer["outcome"] == "no_data" and "2026-09" in answer["message"]
+    assert service.list_runs()[0].analytics_outcome == "no_data"
     assert answer["figures"] is None and answer["claims"] == [] and answer["table"] is None and answer["chart"] is None
 
 
@@ -583,3 +623,45 @@ def test_v08_no_sensitive_sentinel_or_password_anywhere(client_for, db_settings)
 def test_feature_map_example_questions_are_supported(question, intent):
     parsed = parse_question(question)
     assert parsed["outcome"] == "supported" and parsed["intent"] == intent
+
+
+ENFORCEMENT_IDS = ["not_superuser", "no_bypassrls", "no_createrole", "no_createdb", "no_base_table_select",
+                   "read_only_session"]
+
+
+@pytest.mark.analytics_db
+@requires_db
+def test_catalog_observes_and_enforces_in_the_restricted_session(client_for, db_settings):
+    body = client_for(db_settings).get("/api/analytics/catalog").json()
+    assert body["available"] is True
+    assert body["observed"] == {"current_user": "datalab_analyst_sp", "read_only": True, "statement_timeout": "5s"}
+    assert [c["id"] for c in body["enforcement"]] == ENFORCEMENT_IDS
+    assert all(c["passed"] is True and c["detail"] for c in body["enforcement"])
+    assert {r["name"]: r["preview"] for r in body["resources"]} == {
+        "analytics_sp.customers_sp": False, "analytics_sp.orders_sp": True, "analytics_sp.products": True}
+
+
+@pytest.mark.analytics_db
+@requires_db
+@pytest.mark.parametrize(("resource", "columns"), [
+    ("analytics_sp.orders_sp", ["order_id", "order_date", "region", "product_id", "status", "net_amount"]),
+    ("analytics_sp.products", ["product_id", "product_code", "name"])])
+def test_preview_returns_allowlisted_columns_only(client_for, db_settings, resource, columns):
+    response = client_for(db_settings).get(f"/api/analytics/preview/{resource}")
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["available"], body["error"], body["resource"]) == (True, None, resource)
+    assert body["columns"] == columns and body["current_user"] == "datalab_analyst_sp"
+    assert 0 < body["row_count"] == len(body["rows"]) <= 20 and body["truncated"] is False
+    assert all(list(r) == columns for r in body["rows"])
+    assert all(r["region"] == "SP" for r in body["rows"] if "region" in r)
+    assert "tax_id" not in response.text and "SENSITIVE_FIXTURE_ONLY" not in response.text
+
+
+@pytest.mark.analytics_db
+@requires_db
+def test_preview_truncates_past_the_limit(db_settings, monkeypatch):
+    monkeypatch.setattr(executor, "PREVIEW_LIMIT", 3)  # fixture has 8 SP orders
+    body = executor.preview(TEST_DSN, "analytics_sp.orders_sp")
+    assert body["row_count"] == len(body["rows"]) == 3 and body["truncated"] is True
+    assert executor.preview(TEST_DSN, "analytics_sp.orders_sp")["rows"] == body["rows"]  # deterministic ORDER BY

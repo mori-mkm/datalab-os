@@ -79,6 +79,8 @@ export interface RunInfo {
   artifacts?: Record<string, string>;
   /** The question asked, for analytics runs; absent/null otherwise. */
   question?: string | null;
+  /** analytics_answer.outcome at the end of an analytics run; null/absent for other modes, errors and older runs. */
+  analytics_outcome?: string | null;
 }
 
 export interface Health {
@@ -99,9 +101,26 @@ export interface AnalyticsCatalog {
   available: boolean;
   error: string | null;
   profile: AnalyticsProfile;
-  resources: { name: string; columns: { name: string; type: string }[] }[];
-  metric: { id: string; label: string; definition: string; period: string; currency: string };
+  // `preview`, `sources`, `observed` and `enforcement` are optional: absent on older servers.
+  resources: { name: string; columns: { name: string; type: string }[]; preview?: boolean }[];
+  metric: { id: string; label: string; definition: string; period: string; currency: string; sources?: string[] };
   examples: string[];
+  /** Read in the same restricted session as discovery; null when the DB is unavailable. */
+  observed?: { current_user: string; read_only: boolean; statement_timeout: string } | null;
+  /** Live checks from pg_roles / has_table_privilege; [] when unavailable. */
+  enforcement?: { id: string; passed: boolean; detail: string }[];
+}
+
+export interface AnalyticsPreview {
+  resource: string;
+  available: boolean;
+  error: string | null;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  truncated: boolean;
+  sql: string;
+  current_user: string | null;
 }
 
 export interface AnalyticsIntent {

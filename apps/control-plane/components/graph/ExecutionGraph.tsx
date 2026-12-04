@@ -58,7 +58,7 @@ export function ExecutionGraph({ meta, view, now, selected, onSelect }: Props) {
       nodesConnectable={false}
       edgesFocusable
       deleteKeyCode={null}
-      colorMode="system"
+      colorMode="dark"
       fitView
       fitViewOptions={{ padding: 0.06 }}
       minZoom={0.2}
