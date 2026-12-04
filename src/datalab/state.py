@@ -40,6 +40,12 @@ class DataLabState(TypedDict, total=False):
 
     review: dict[str, Any]
 
+    # analytics mode (graphs/sql_analytics.py); rows are bounded by the executor's 200-row limit
+    question: str
+    analytics_intent: dict[str, Any]
+    analytics_query: dict[str, Any]
+    analytics_answer: dict[str, Any]
+
     artifacts: Annotated[dict[str, str], _merge]  # name -> path relative to the run dir
     errors: Annotated[list[str], operator.add]
 
@@ -63,6 +69,23 @@ def new_state(run_id: str, problem: ProblemConfig, dataset_path: str, mode: RunM
         experiments=[],
         model_evaluation={},
         selected_model=None,
+        review={},
+        artifacts={},
+        errors=[],
+    )
+
+
+def new_analytics_state(run_id: str, question: str) -> DataLabState:
+    return DataLabState(
+        run_id=run_id,
+        project_name="analytics",
+        mode="analytics",
+        question=question,
+        current_phase="created",
+        status="waiting",
+        analytics_intent={},
+        analytics_query={},
+        analytics_answer={},
         review={},
         artifacts={},
         errors=[],

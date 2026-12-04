@@ -1,7 +1,7 @@
 // Mirrors the backend contract (src/datalab/schemas). Keep in sync with schemas/event.py and schemas/run.py.
 
 export type Status = "waiting" | "running" | "completed" | "rejected" | "error";
-export type RunMode = "demo" | "real";
+export type RunMode = "demo" | "real" | "analytics";
 
 export type EventType =
   | "run_started"
@@ -77,9 +77,78 @@ export interface RunInfo {
   current_phase?: string | null;
   /** Artifact name -> path, relative to the run dir. Only populated once the run has ended (see events.ts::artifactNames for the live-safe equivalent). */
   artifacts?: Record<string, string>;
+  /** The question asked, for analytics runs; absent/null otherwise. */
+  question?: string | null;
 }
 
 export interface Health {
   status: string;
   llm: { mode: string; model: string; available: boolean };
+}
+
+// Analytics mode (contract analytics-001, sections 5 and 8). Money and pct are decimal strings.
+export interface AnalyticsProfile {
+  id: string;
+  role: string;
+  scope: string;
+  excluded: string[];
+  resources: string[];
+}
+
+export interface AnalyticsCatalog {
+  available: boolean;
+  error: string | null;
+  profile: AnalyticsProfile;
+  resources: { name: string; columns: { name: string; type: string }[] }[];
+  metric: { id: string; label: string; definition: string; period: string; currency: string };
+  examples: string[];
+}
+
+export interface AnalyticsIntent {
+  question: string;
+  parser: string;
+  outcome: "supported" | "clarification_needed" | "unsupported" | "forbidden";
+  intent: "monthly_revenue" | "revenue_by_product" | "revenue_comparison" | null;
+  params: Record<string, string> | null;
+  reason: string | null;
+}
+
+export interface AnalyticsQueryRecord {
+  purpose: "answer" | "cross_check";
+  month: string;
+  template_id: string;
+  sql: string;
+  params: { start: string; end: string };
+  sources: string[];
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  truncated: boolean;
+  duration_ms: number;
+}
+
+export interface AnalyticsQuery {
+  profile: AnalyticsProfile;
+  current_user: string;
+  queries: AnalyticsQueryRecord[];
+}
+
+export interface AnalyticsAnswer {
+  outcome: "answered" | "no_data" | "clarification_needed" | "unsupported" | "forbidden";
+  intent: string | null;
+  params: Record<string, string> | null;
+  message: string;
+  figures: Record<string, unknown> | null;
+  table: { columns: string[]; rows: Record<string, unknown>[] } | null;
+  chart: { type: "bar"; x_label: string; y_label: string; points: { label: string; value: string | number }[] } | null;
+  claims: { id: string; kind: "revenue" | "orders" | "rank" | "delta" | "pct"; subject: string; value: unknown }[];
+  narrative: string;
+  limitations: string[];
+  truncated: boolean;
+}
+
+export interface AnalyticsReview {
+  verdict: "APPROVED" | "REJECTED";
+  checks: { id: string; passed: boolean; detail: string }[];
+  scope_note: string;
 }

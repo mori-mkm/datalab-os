@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from datalab.api import graph, runs
+from datalab.api import analytics, graph, runs
 from datalab.config import Settings, load_settings
 from datalab.llm import OllamaClient
 from datalab.services.run_service import RunService
@@ -18,6 +18,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
     app.include_router(graph.router)
     app.include_router(runs.router)
+    app.include_router(analytics.router)
 
     @app.get("/health")
     def health() -> dict:

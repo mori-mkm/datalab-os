@@ -22,6 +22,7 @@ _CONTENT_TYPES = {".json": "application/json", ".md": "text/markdown", ".yaml": 
 class RunRequest(BaseModel):
     mode: RunMode = "demo"
     config: str = "problem.example"  # name of a file in configs/ (without .yaml); real mode only
+    question: str | None = None  # analytics mode only; parsed inside the graph so refusals stay traceable runs
 
 
 def _service(request: Request) -> RunService:
@@ -39,6 +40,11 @@ def _known_run(request: Request, run_id: str) -> RunInfo:
 def create_run(body: RunRequest, request: Request) -> RunInfo:
     service = _service(request)
     problem = None
+    if body.mode == "analytics":
+        question = (body.question or "").strip()
+        if not 1 <= len(question) <= 500:
+            raise HTTPException(422, "question must have 1 to 500 characters")
+        return service.start("analytics", question=question)
     if body.mode == "real":
         if not re.fullmatch(r"[\w.-]+", body.config):
             raise HTTPException(422, "invalid config name")

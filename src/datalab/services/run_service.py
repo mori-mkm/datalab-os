@@ -8,14 +8,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from datalab.config import Settings
-from datalab.graphs.organization import get_graph
+from datalab.graphs import organization, sql_analytics
 from datalab.schemas.event import EventType, ExecutionEvent
 from datalab.schemas.problem import DEMO_PROBLEM, ProblemConfig
 from datalab.schemas.run import RunInfo, RunMode
 from datalab.services.context import RunContext
 from datalab.services.event_bus import EventBus
 from datalab.services.run_store import RunStore
-from datalab.state import DataLabState, new_state
+from datalab.state import DataLabState, new_analytics_state, new_state
 
 
 class RunService:
@@ -52,12 +52,23 @@ class RunService:
                     break
         return runs
 
-    def create(self, mode: RunMode, problem: ProblemConfig | None = None) -> tuple[RunInfo, DataLabState]:
+    def create(
+        self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None
+    ) -> tuple[RunInfo, DataLabState]:
         problem = DEMO_PROBLEM if mode == "demo" else problem
-        if problem is None:
+        if mode == "analytics" and not question:
+            raise ValueError("an analytics run needs a question")
+        if problem is None and mode != "analytics":
             raise ValueError("a real run needs a problem definition")
         run_id = f"run_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:4]}"
         (self.settings.workspace_dir / run_id).mkdir(parents=True, exist_ok=True)
+        if mode == "analytics":
+            info = RunInfo(
+                run_id=run_id, mode=mode, project_name="analytics", created_at=datetime.now(timezone.utc), question=question
+            )
+            self._runs[run_id] = info
+            self.store.save_info(info)
+            return info, new_analytics_state(run_id, question)
         dataset = "" if mode == "demo" else str(problem.resolved_dataset(self.settings.root))
         info = RunInfo(
             run_id=run_id,
@@ -70,15 +81,15 @@ class RunService:
         self.store.save_info(info)
         return info, new_state(run_id, problem, dataset, mode)
 
-    def start(self, mode: RunMode, problem: ProblemConfig | None = None) -> RunInfo:
+    def start(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None) -> RunInfo:
         """Create a run and execute it in a background thread (API)."""
-        info, state = self.create(mode, problem)
+        info, state = self.create(mode, problem, question)
         threading.Thread(target=self.execute, args=(info.run_id, state), daemon=True, name=info.run_id).start()
         return info
 
-    def run_sync(self, mode: RunMode, problem: ProblemConfig | None = None) -> RunInfo:
+    def run_sync(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None) -> RunInfo:
         """Create a run and execute it in the calling thread (CLI / tests)."""
-        info, state = self.create(mode, problem)
+        info, state = self.create(mode, problem, question)
         self.execute(info.run_id, state)
         return info
 
@@ -95,7 +106,8 @@ class RunService:
         self.store.save_info(info)
         ctx.emit(EventType.run_started, f"Run started ({info.mode} workflow)", status="running", mode=info.mode)
         try:
-            final = get_graph().invoke(state, config={"configurable": {"ctx": ctx}})
+            graph = (sql_analytics if info.mode == "analytics" else organization).get_graph()
+            final = graph.invoke(state, config={"configurable": {"ctx": ctx}})
         except Exception as exc:
             info.status, info.error = "error", f"{type(exc).__name__}: {exc}"
             info.finished_at = datetime.now(timezone.utc)

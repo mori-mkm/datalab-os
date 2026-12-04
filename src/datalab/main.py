@@ -2,6 +2,7 @@
 
     python -m datalab.main --config configs/problem.example.yaml
     python -m datalab.main --demo
+    python -m datalab.main --analytics "Qual foi a receita de novembro de 2026?"
 Exit code: 0 completed, 2 rejected by the review, 1 error.
 """
 
@@ -27,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--config", type=Path, help="problem YAML for a real run")
     group.add_argument("--demo", action="store_true", help="run the demo workflow (no data analysed)")
+    group.add_argument("--analytics", metavar="QUESTION", help="ask the analytics mode (pt-BR revenue question)")
     parser.add_argument("--no-llm", action="store_true", help="never call Ollama (deterministic text)")
     args = parser.parse_args(argv)
 
@@ -34,7 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_llm:
         settings.llm_mode = "off"
     service = RunService(settings)
-    info, state = service.create("demo" if args.demo else "real", None if args.demo else load_problem(args.config))
+    mode = "demo" if args.demo else "analytics" if args.analytics is not None else "real"
+    info, state = service.create(mode, load_problem(args.config) if args.config else None, args.analytics)
     service.bus.subscribe(info.run_id, _print)
     service.execute(info.run_id, state)
     print(f"\nrun {info.run_id}: {info.status}  (artifacts in {settings.workspace_dir / info.run_id})")

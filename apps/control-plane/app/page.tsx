@@ -14,6 +14,7 @@ import { ArtifactsTab } from "@/components/tabs/ArtifactsTab";
 import { ResultsTab } from "@/components/tabs/ResultsTab";
 import { ReviewTab } from "@/components/tabs/ReviewTab";
 import { ReportTab } from "@/components/tabs/ReportTab";
+import { AnalyticsTab } from "@/components/tabs/AnalyticsTab";
 import { API_URL, createRun, getGraph, getHealth, getRun, listRuns, streamUrl } from "@/lib/api";
 import { applyEvent, initialView, type RunView } from "@/lib/events";
 import type { ExecutionEvent, GraphMeta, Health, RunInfo, RunMode } from "@/lib/types";
@@ -42,6 +43,13 @@ export default function ControlPlane() {
   const opening = useRef(0); // latest open/start wins over a slower earlier getRun
   const mounted = useRef(false);
   const listing = useRef(0);
+  // Graph metadata per graph kind, each read from /api/graph once; the analytics one only when first needed.
+  const graphs = useRef<{ default?: GraphMeta; analytics?: GraphMeta }>({});
+
+  const graphFor = useCallback(async (mode: RunMode | null | undefined): Promise<GraphMeta> => {
+    if (mode === "analytics") return (graphs.current.analytics ??= await getGraph("analytics"));
+    return (graphs.current.default ??= await getGraph());
+  }, []);
 
   const refreshRuns = useCallback(() => {
     const ticket = ++listing.current;
@@ -70,6 +78,7 @@ export default function ControlPlane() {
   const show = useCallback(
     (graph: GraphMeta, run: RunInfo | null) => {
       dispatch({ type: "reset", meta: graph, runId: run?.run_id ?? null, mode: run?.mode ?? null });
+      setMeta(graph);
       setRunInfo(run);
       if (run) attach(run.run_id);
     },
@@ -83,15 +92,16 @@ export default function ControlPlane() {
     refreshRuns();
     (async () => {
       try {
-        const [graph, healthInfo] = await Promise.all([getGraph(), getHealth()]);
+        const [graph, healthInfo] = await Promise.all([graphFor(null), getHealth()]);
         if (cancelled) return;
         setMeta(graph);
         setHealth(healthInfo);
         const runId = new URLSearchParams(window.location.search).get("run");
         const run = runId ? await getRun(runId).catch(() => null) : null; // survives a page refresh
+        const runGraph = run ? await graphFor(run.mode) : graph;
         if (cancelled || ticket !== opening.current) return;
         if (runId && !run) setBackendError(`Cannot open ${runId}: run not found`);
-        show(graph, run);
+        show(runGraph, run);
       } catch {
         if (!cancelled) setBackendError(`Cannot reach the API at ${API_URL}. Start it: uvicorn datalab.api.app:app`);
       }
@@ -104,7 +114,7 @@ export default function ControlPlane() {
       source.current?.close();
       source.current = null;
     };
-  }, [show, refreshRuns]);
+  }, [show, refreshRuns, graphFor]);
 
   useEffect(() => {
     if (view.status !== "running") return;
@@ -117,17 +127,18 @@ export default function ControlPlane() {
     };
   }, [view.status]);
 
-  const start = async (mode: RunMode, config?: string) => {
+  const start = async (mode: RunMode, config?: string, question?: string) => {
     if (!meta) return;
     setBusy(true);
     setSelected(null);
     const ticket = ++opening.current;
     try {
-      const run = await createRun(mode, config);
+      const run = await createRun(mode, config, question);
       if (!mounted.current) return;
       refreshRuns(); // a superseded POST still created a run, so keep history current
-      if (ticket !== opening.current) return;
-      show(meta, run);
+      const graph = await graphFor(run.mode);
+      if (!mounted.current || ticket !== opening.current) return;
+      show(graph, run);
       window.history.replaceState(null, "", `?run=${run.run_id}`);
       setBackendError(null);
       getHealth().then((value) => { if (mounted.current && ticket === opening.current) setHealth(value); }, () => undefined);
@@ -143,9 +154,10 @@ export default function ControlPlane() {
     const ticket = ++opening.current;
     try {
       const run = await getRun(runId);
+      const graph = await graphFor(run.mode);
       if (!mounted.current || ticket !== opening.current) return;
       setSelected(null);
-      show(meta, run);
+      show(graph, run);
       window.history.replaceState(null, "", `?run=${run.run_id}`);
       setBackendError(null);
     } catch {
@@ -205,6 +217,15 @@ export default function ControlPlane() {
       {tab === "results" && <ResultsTab key={view.runId ?? "none"} view={view} run={runInfo} now={now} />}
       {tab === "review" && <ReviewTab key={view.runId ?? "none"} view={view} />}
       {tab === "report" && <ReportTab key={view.runId ?? "none"} view={view} />}
+      {tab === "analytics" && (
+        <AnalyticsTab
+          key={view.runId ?? "none"}
+          view={view}
+          run={runInfo}
+          busy={busy || !health}
+          onAsk={(question) => start("analytics", undefined, question)}
+        />
+      )}
     </div>
   );
 }

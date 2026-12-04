@@ -60,3 +60,53 @@ export function ev(event_type: EventType, node_id: string | null, extra: Partial
 
 export const started = (id: string, status: Status = "running") => ev("agent_started", id, { status, message: `${id} started` });
 export const completed = (id: string, status: Status = "completed") => ev("agent_completed", id, { status });
+
+// Analytics artifacts (contract analytics-001 section 5). Values are made up; only the shapes matter.
+export const analyticsIntent = {
+  question: "q fixture 2030",
+  parser: "rules-v1",
+  outcome: "supported",
+  intent: "revenue_by_product",
+  params: { month: "2030-01" },
+  reason: null,
+};
+export const analyticsQuery = {
+  profile: { id: "p_fixture", role: "role_fixture", scope: "zone = 'Z'", excluded: ["x.secret"], resources: ["s.v1"] },
+  current_user: "role_fixture",
+  queries: [
+    {
+      purpose: "answer", month: "2030-01", template_id: "tpl_fixture", sql: "SELECT fixture_sql",
+      params: { start: "2030-01-01", end: "2030-02-01" }, sources: ["s.v1"], columns: ["code", "revenue"],
+      rows: [{ code: "K1", revenue: "70.00" }], row_count: 1, truncated: false, duration_ms: 3,
+    },
+  ],
+};
+export const analyticsAnswer = (outcome = "answered", message = "fixture message") => ({
+  outcome,
+  intent: "revenue_by_product",
+  params: { month: "2030-01" },
+  message,
+  figures: null,
+  table: { columns: ["code", "revenue"], rows: [{ code: "K1", revenue: "70.00" }, { code: "K2", revenue: "30.00" }] },
+  chart: { type: "bar", x_label: "code", y_label: "revenue", points: [{ label: "K1", value: "70.00" }, { label: "K2", value: "30.00" }] },
+  claims: [{ id: "c1", kind: "rank", subject: "K1", value: 1 }],
+  narrative: "fixture narrative",
+  limitations: [],
+  truncated: false,
+});
+export const analyticsReview = (verdict: "APPROVED" | "REJECTED") => ({
+  verdict,
+  checks: [
+    { id: "check_ok", passed: true, detail: "ok detail" },
+    { id: "check_bad", passed: verdict === "APPROVED", detail: "bad detail" },
+  ],
+  scope_note: "fixture scope note",
+});
+export const analyticsCatalog = (available = true) => ({
+  available,
+  error: available ? null : "unavailable",
+  profile: analyticsQuery.profile,
+  resources: available ? [{ name: "s.v1", columns: [{ name: "code", type: "text" }] }] : [],
+  metric: { id: "revenue", label: "Metric fixture", definition: "sum(x)", period: "[start, end)", currency: "XYZ" },
+  examples: ["example one", "example two", "example three"],
+});

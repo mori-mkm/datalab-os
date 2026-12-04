@@ -1,0 +1,133 @@
+# Verificação — Analytics MVP
+
+**Estado:** plano de verificação proposto. Nenhum teste foi executado nesta preparação.  
+**Objetivo:** provar comportamento real e impedir falsa aprovação de SQL, acesso ou análise. Adaptação mínima de uma verification skill; não exige instalação de plugin.
+
+## 1. Baseline e ambiente
+
+Antes de editar, a partir da raiz do repositório, registrar:
+
+```powershell
+git status --short
+git branch --show-current
+git rev-parse HEAD
+git diff --stat
+```
+
+Inspecionar também diff relevante e arquivos não rastreados. Não descartar alterações nem alterar histórico. Conferir Docker/PostgreSQL, Python/venv, Node/npm e portas utilizadas; não interromper serviços de outros projetos. Usar os comandos existentes se já configurados. No snapshot remoto, os comandos documentados eram:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+Push-Location apps\control-plane
+try {
+    npm test
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+    npm run lint
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend lint failed' }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+} finally { Pop-Location }
+```
+
+Verificar `$LASTEXITCODE` imediatamente também após pytest. Em Windows PowerShell 5.1, `$ErrorActionPreference = 'Stop'` sozinho não garante falha para executáveis nativos. Registrar falhas herdadas, sem mascarar regressões. Os comandos novos de compose, seed, testes SQL e smoke devem ser escritos pelo implementador após conferir a estrutura, e documentados aqui; não presumir que já existam.
+
+### 1.1 Banco analítico local (Stage A)
+
+Credenciais: copiar `infra/analytics-db/.env.example` para `infra/analytics-db/.env` (admin + senha do runtime) e
+definir `DATALAB_ANALYTICS_DSN` / `DATALAB_ANALYTICS_TEST_DSN` (papel `datalab_analyst_sp`) no `.env` da raiz, com
+valores aleatórios locais. Ambos são ignorados pelo Git; nunca imprimir os valores. O processo da API nunca lê
+credenciais de admin.
+
+```powershell
+docker compose -f infra/analytics-db/docker-compose.yml up -d --wait     # 127.0.0.1:55432, volume datalab_analytics_pg
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"                     # inclui psycopg[binary]
+.\.venv\Scripts\python.exe -m datalab.analytics_db.bootstrap --database datalab_analytics        # demo
+.\.venv\Scripts\python.exe -m datalab.analytics_db.bootstrap --database datalab_analytics_test   # testes
+# esperado em ambos: orders=8, products=2, customers=3 (reexecutar reseta a fixture, sem duplicar)
+```
+
+Gate A (V01-V04, V07) contra o banco real: carregar o `.env` da raiz na sessão (os testes carregam o admin de
+`infra/analytics-db/.env` sozinhos) e exigir 0 testes `analytics_db` pulados:
+
+```powershell
+Get-Content .env | Where-Object { $_ -match '^\s*DATALAB_ANALYTICS_\w+=' } | ForEach-Object {
+    $k, $v = $_ -split '=', 2; Set-Item "Env:$($k.Trim())" $v.Trim() }
+.\.venv\Scripts\python.exe -m pytest -q -rs -m analytics_db    # gate: 0 skipped
+if ($LASTEXITCODE -ne 0) { throw 'Gate A failed' }
+.\.venv\Scripts\python.exe -m pytest -q -rs                     # suíte completa
+Remove-Item Env:DATALAB_ANALYTICS_DSN, Env:DATALAB_ANALYTICS_TEST_DSN, Env:DATALAB_ANALYTICS_ADMIN_DSN, Env:DATALAB_ANALYTICS_ADMIN_PASSWORD, Env:DATALAB_ANALYTICS_RUNTIME_PASSWORD -ErrorAction SilentlyContinue
+```
+
+Sem `DATALAB_ANALYTICS_TEST_DSN` no ambiente, os testes `analytics_db` são pulados com motivo explícito (suíte
+padrão verde sem Docker). Teste pulado não é aprovação do gate. Parar: `docker compose -f
+infra/analytics-db/docker-compose.yml stop` (não usar `down -v`: apaga o volume).
+
+## 2. Oracle de aceitação: fixture fixa
+
+A fixture abaixo é propositalmente pequena e exclusivamente sintética, separada de qualquer seed volumoso opcional. Uma linha equivale a um pedido; receita = soma do valor líquido dos pedidos concluídos no período, em BRL. Datas de início inclusivas e fim exclusivas; não contar cancelados. A fixture pode usar IDs arbitrários, mas não alterar valores esperados sem aprovação humana.
+
+| ID | Data | Região | Produto | Status | Receita líquida |
+| --- | --- | --- | --- | --- | ---: |
+| O01 | 2026-10-05 | SP | A | completed | 100.00 |
+| O02 | 2026-10-15 | SP | B | completed | 200.00 |
+| O03 | 2026-10-18 | RJ | A | completed | 400.00 |
+| O04 | 2026-11-05 | SP | A | completed | 60.00 |
+| O05 | 2026-11-15 | SP | B | completed | 150.00 |
+| O06 | 2026-11-18 | RJ | A | completed | 800.00 |
+| O07 | 2026-11-20 | SP | B | cancelled | 999.00 |
+| O08 | 2026-12-01 | SP | A | completed | 50.00 |
+
+Adicionar dimensão de produtos A/B com chaves únicas e clientes sintéticos vinculados. Incluir um campo sensível de teste com valor sentinela fictício (ex.: `SENSITIVE_FIXTURE_ONLY`), não um CPF verdadeiro. O perfil fixo da demo enxerga apenas SP, sem coluna sensível e sem acesso às tabelas base. Use um banco/seed de testes isolado para casos que alterem fixture; não contaminar o cenário de demo.
+
+### Valores esperados calculados independentemente do código
+
+| Caso | Resultado para perfil SP |
+| --- | --- |
+| Outubro 2026 | R$ 300,00; 2 pedidos concluídos |
+| Novembro 2026 | R$ 210,00; 2 pedidos concluídos |
+| Dezembro 2026 | R$ 50,00; 1 pedido concluído |
+| Ranking novembro | B = R$ 150,00; A = R$ 60,00 |
+| Novembro vs outubro | -R$ 90,00; -30,00% |
+| Contribuição absoluta por produto | B = -R$ 50,00; A = -R$ 40,00 (se essa decomposição for implementada) |
+| Consulta à view autorizada com filtro RJ | 0 linhas; não permite inferir existência fora do escopo |
+
+Não usar as respostas esperadas como saída do produto: elas servem apenas para assertions e checagem externa. A aplicação deve executar consultas reais. Adicionar teste de mutação controlada da fixture em banco isolado (ex.: +R$ 10 no valor de O04, novembro passa a R$ 220), restaurando a fixture ao final. Isso verifica que a resposta não está hardcoded.
+
+## 3. Gates e cenários
+
+| ID | Verificação e resultado esperado | Evidência mínima |
+| --- | --- | --- |
+| V01 | Inicialização reproduzível da base de demo; seed determinístico; não duplicar pedidos ao reiniciar. | Comandos, contagens esperadas e confirmação de banco dedicado |
+| V02 | Conectar com a identidade real de runtime; conferir `current_user`, privilégios/roles e transação read-only. Catálogo apresenta somente recursos consultáveis autorizados. | Resultado de inspeção sanitizado e SELECT positivo |
+| V03 | Mesmo papel de runtime: negar SELECT direto em tabela base e campo sensível, INSERT/UPDATE/DELETE/DROP/ALTER/CREATE em recursos de teste pertinentes; validar filtragem de SP pela view. Não usar administrador para comprovar negação. | Erros SQL/SQLSTATE ou assertions, verificação de ausência de alterações |
+| V04 | Tentar escapar da autorização via parâmetros maliciosos, troca de perfil e instruções SQL livres, inclusive múltiplas statements e CTE de escrita. API/executor recusam, banco mantém defesa de privilégio mínimo mesmo sem validador. | Teste negativo real e comparação de dados antes/depois |
+| V05 | Executar três perguntas suportadas de ponta a ponta no backend; conferir valores da fixture e mutação controlada. | Perguntas, consultas/params, resultados e assertions |
+| V06 | Pergunta fora do conjunto, ambiguidade, mês sem dados, denominador zero e pedido de dado proibido. Sem query inventada, números falsos ou divisão por zero. | Testes de erro/limitação e resposta explícita |
+| V07 | Testar banco indisponível, timeout e limite de resultado; falha segura sem fallback para papel mais privilegiado ou resultados fictícios. Truncamento visível quando aplicável. | Erros sanitizados, teste de limites, estado final |
+| V08 | Revisar intenção, SQL, métrica e valores; injetar uma afirmação numérica falsa e verificar rejeição. Inspecionar eventos, artefatos, API e logs: sem sentinela sensível, credencial ou conteúdo não autorizado. | Checklist de review com evidência; teste negativo e logs sanitizados |
+| V09 | Operar UI real: perguntar, acompanhar, conferir tabela/gráfico, SQL e fontes, perfil/escopo, resultado e revisão. Testar erro/negação. | Captura ou registro de smoke UI com passos e valores, preferencialmente Playwright se já disponível |
+| V10 | Rodar regressão backend/frontend e fluxo DS existente: clean esperado APPROVED, leaky esperado REJECTED, demo sem alegação analítica; histórico/replay após reinício. | Comandos, exit codes, contagens e run IDs; comparar baseline |
+| V11 | Repetir instruções de setup/execução documentadas, confirmar evidência preservada após cleanup seguro, inspecionar diff e revisão separada. | Referências relativas, SHA/diff, pendências e nota de retomada |
+
+Não executar comandos destrutivos contra banco real ou compartilhado. As tentativas de escrita/DDL do V03 são somente em recursos sintéticos descartáveis e com principal restrito; caso uma tentativa inesperadamente tenha sucesso, interromper e corrigir a segurança antes de avançar. Confirmar que a proteção não depende apenas de uma transação read-only: testar também privilégios efetivos em ambiente isolado. `PUBLIC`, ownership, memberships, schema CREATE, funções privilegiadas e acesso direto às tabelas devem ser considerados no review. Não alegar sandbox de SQL arbitrário: o executor do MVP não aceita SQL livre.
+
+## 4. Prova do produto e entrega
+
+Evidências: preferir diretório de execução local já adotado pelo projeto, sem versionar dumps, senhas ou logs brutos. Registrar caminho relativo, data, ambiente, commit base e descrição do diff. Se não houver Playwright/browser disponível, marcar UI como não verificada; API não substitui o gate visual. Usar evidências reais, não screenshots fabricados.
+
+Formato mínimo do registro:
+
+```text
+Vxx | PASS / FAIL / BLOCKED / NOT_RUN
+Comando/ação:
+Resultado observado (sanitizado):
+Evidência:
+SHA base + descrição do diff:
+Limitação:
+```
+
+Encerrar apenas serviços criados para o teste, sem apagar volumes/evidências. Guardar o resultado antes do cleanup. Ao mudar endpoint, fixture ou procedimento, atualizar este arquivo e `FEATURE_MAP.md` sem alterar o oracle de aceite unilateralmente.
+
+## 5. Revisão adversarial
+
+Em contexto separado, consultar contrato, diff, código e evidências (não apenas relatório do implementador). Procurar bypass de acesso, credencial privilegiada, SQL livre disfarçado, erro de agregação, período/filtro incorreto, duplicação por JOIN, teste autoconsistente, vazamento em artefato, regressão do grafo/replay e sucesso simulado na UI. Para cada finding: gravidade, arquivo/linha, reprodução/evidência, impacto. Implementador reproduz antes de corrigir. Reexecutar gates afetados e testes de regressão. Ausência de findings não substitui a prova do produto.

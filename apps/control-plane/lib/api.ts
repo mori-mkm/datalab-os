@@ -1,4 +1,4 @@
-import type { GraphMeta, Health, RunInfo, RunMode } from "./types";
+import type { AnalyticsCatalog, GraphMeta, Health, RunInfo, RunMode } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
@@ -8,15 +8,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export const getGraph = () => request<GraphMeta>("/api/graph");
+/** No mode = the default (DS) graph, exactly today's request. */
+export const getGraph = (mode?: RunMode) => request<GraphMeta>(mode ? `/api/graph?mode=${mode}` : "/api/graph");
+export const getCatalog = () => request<AnalyticsCatalog>("/api/analytics/catalog");
 export const getHealth = () => request<Health>("/health");
 export const getRun = (runId: string) => request<RunInfo>(`/api/runs/${runId}`);
 export const listRuns = (limit = 50) => request<RunInfo[]>(`/api/runs?limit=${limit}`);
-export const createRun = (mode: RunMode, config?: string) =>
+export const createRun = (mode: RunMode, config?: string, question?: string) =>
   request<RunInfo>("/api/runs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, ...(config ? { config } : {}) }),
+    body: JSON.stringify({ mode, ...(config ? { config } : {}), ...(question !== undefined ? { question } : {}) }),
   });
 export const streamUrl = (runId: string) => `${API_URL}/api/runs/${runId}/stream`;
 

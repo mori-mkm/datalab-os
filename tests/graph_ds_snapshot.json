@@ -1,0 +1,192 @@
+{
+ "nodes": [
+  {
+   "id": "head_ds",
+   "label": "Head of Data Science",
+   "role": "Plans the run",
+   "type": "orchestrator",
+   "agent": "head_ds",
+   "parent_id": null
+  },
+  {
+   "id": "data_engineering",
+   "label": "Data Engineering",
+   "role": "Profiles the dataset and assesses its quality",
+   "type": "department",
+   "agent": null,
+   "parent_id": null
+  },
+  {
+   "id": "data_engineering.engineering_lead",
+   "label": "Engineering Lead",
+   "role": "Validates the schema, delegates",
+   "type": "agent",
+   "agent": "engineering_lead",
+   "parent_id": "data_engineering"
+  },
+  {
+   "id": "data_engineering.data_profiler",
+   "label": "Data Profiler",
+   "role": "Computes the structural profile",
+   "type": "agent",
+   "agent": "data_profiler",
+   "parent_id": "data_engineering"
+  },
+  {
+   "id": "data_engineering.data_quality_analyst",
+   "label": "Data Quality Analyst",
+   "role": "Assesses data quality",
+   "type": "agent",
+   "agent": "data_quality_analyst",
+   "parent_id": "data_engineering"
+  },
+  {
+   "id": "analytics",
+   "label": "Analytics",
+   "role": "Explores the data and derives hypotheses",
+   "type": "department",
+   "agent": null,
+   "parent_id": null
+  },
+  {
+   "id": "analytics.analytics_lead",
+   "label": "Analytics Lead",
+   "role": "Checks prerequisites, delegates",
+   "type": "agent",
+   "agent": "analytics_lead",
+   "parent_id": "analytics"
+  },
+  {
+   "id": "analytics.eda_analyst",
+   "label": "EDA Analyst",
+   "role": "Summaries and correlations",
+   "type": "agent",
+   "agent": "eda_analyst",
+   "parent_id": "analytics"
+  },
+  {
+   "id": "analytics.hypothesis_analyst",
+   "label": "Hypothesis Analyst",
+   "role": "Data-driven hypotheses",
+   "type": "agent",
+   "agent": "hypothesis_analyst",
+   "parent_id": "analytics"
+  },
+  {
+   "id": "modeling",
+   "label": "Data Science",
+   "role": "Trains and evaluates the baseline model",
+   "type": "department",
+   "agent": null,
+   "parent_id": null
+  },
+  {
+   "id": "modeling.ds_lead",
+   "label": "DS Lead",
+   "role": "Checks prerequisites, plans the experiment",
+   "type": "agent",
+   "agent": "ds_lead",
+   "parent_id": "modeling"
+  },
+  {
+   "id": "modeling.baseline_modeler",
+   "label": "Baseline Modeler",
+   "role": "Trains the Logistic Regression",
+   "type": "agent",
+   "agent": "baseline_modeler",
+   "parent_id": "modeling"
+  },
+  {
+   "id": "modeling.model_evaluator",
+   "label": "Model Evaluator",
+   "role": "Evaluates the experiment",
+   "type": "agent",
+   "agent": "model_evaluator",
+   "parent_id": "modeling"
+  },
+  {
+   "id": "review",
+   "label": "Review Lead",
+   "role": "Audits the methodology",
+   "type": "review",
+   "agent": "review_lead",
+   "parent_id": null
+  },
+  {
+   "id": "report",
+   "label": "Report",
+   "role": "Writes the report",
+   "type": "report",
+   "agent": "report_writer",
+   "parent_id": null
+  }
+ ],
+ "edges": [
+  {
+   "id": "head_ds->data_engineering.engineering_lead",
+   "source": "head_ds",
+   "target": "data_engineering.engineering_lead",
+   "kind": "handoff"
+  },
+  {
+   "id": "data_engineering.engineering_lead->data_engineering.data_profiler",
+   "source": "data_engineering.engineering_lead",
+   "target": "data_engineering.data_profiler",
+   "kind": "internal"
+  },
+  {
+   "id": "data_engineering.data_profiler->data_engineering.data_quality_analyst",
+   "source": "data_engineering.data_profiler",
+   "target": "data_engineering.data_quality_analyst",
+   "kind": "internal"
+  },
+  {
+   "id": "data_engineering.data_quality_analyst->analytics.analytics_lead",
+   "source": "data_engineering.data_quality_analyst",
+   "target": "analytics.analytics_lead",
+   "kind": "handoff"
+  },
+  {
+   "id": "analytics.analytics_lead->analytics.eda_analyst",
+   "source": "analytics.analytics_lead",
+   "target": "analytics.eda_analyst",
+   "kind": "internal"
+  },
+  {
+   "id": "analytics.eda_analyst->analytics.hypothesis_analyst",
+   "source": "analytics.eda_analyst",
+   "target": "analytics.hypothesis_analyst",
+   "kind": "internal"
+  },
+  {
+   "id": "analytics.hypothesis_analyst->modeling.ds_lead",
+   "source": "analytics.hypothesis_analyst",
+   "target": "modeling.ds_lead",
+   "kind": "handoff"
+  },
+  {
+   "id": "modeling.ds_lead->modeling.baseline_modeler",
+   "source": "modeling.ds_lead",
+   "target": "modeling.baseline_modeler",
+   "kind": "internal"
+  },
+  {
+   "id": "modeling.baseline_modeler->modeling.model_evaluator",
+   "source": "modeling.baseline_modeler",
+   "target": "modeling.model_evaluator",
+   "kind": "internal"
+  },
+  {
+   "id": "modeling.model_evaluator->review",
+   "source": "modeling.model_evaluator",
+   "target": "review",
+   "kind": "handoff"
+  },
+  {
+   "id": "review->report",
+   "source": "review",
+   "target": "report",
+   "kind": "handoff"
+  }
+ ]
+}

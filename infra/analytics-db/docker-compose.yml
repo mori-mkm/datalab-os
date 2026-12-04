@@ -1,0 +1,19 @@
+# Local synthetic analytics database (ANALYTICS-001). Credentials come from ./.env (git-ignored).
+services:
+  analytics-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${DATALAB_ANALYTICS_ADMIN_PASSWORD:?set DATALAB_ANALYTICS_ADMIN_PASSWORD in infra/analytics-db/.env}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - datalab_analytics_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  datalab_analytics_pg:
+    name: datalab_analytics_pg

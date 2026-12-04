@@ -30,7 +30,7 @@ export function RunHeader({ view, now, health, backendError, busy, runs, onStart
       <div className="header__meta">
         <span className="chip">LOCAL</span>
         <span className={`chip ${health?.llm.available ? "chip--ok" : ""}`}>{llm}</span>
-        {view.mode && <span className="chip">{view.mode === "demo" ? "DEMO WORKFLOW" : "REAL RUN"}</span>}
+        {view.mode && <span className="chip">{view.mode === "demo" ? "DEMO WORKFLOW" : view.mode === "analytics" ? "ANALYTICS" : "REAL RUN"}</span>}
         {view.startedAt && <span className="muted">{formatDuration(view.startedAt, view.endedAt ?? now)}</span>}
         <StatusBadge status={view.status} />
       </div>

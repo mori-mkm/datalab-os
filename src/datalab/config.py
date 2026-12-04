@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 ROOT = Path(os.environ.get("DATALAB_HOME") or Path(__file__).resolve().parents[2])
 
@@ -21,6 +21,7 @@ class Settings(BaseModel):
     handoff_delay: float = 0.6  # seconds a handoff stays "active" so it is visible in the UI
     demo_delay: float = 0.5  # seconds per step of the demo workflow (12 agents run in a demo)
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    analytics_dsn: SecretStr | None = None  # runtime role only; admin credentials never reach this process
 
 
 def _load_dotenv(path: Path) -> None:
@@ -49,4 +50,6 @@ def load_settings() -> Settings:
             fields[key] = cast(env(name))
     if env("DATALAB_CORS_ORIGINS"):
         fields["cors_origins"] = [o.strip() for o in env("DATALAB_CORS_ORIGINS", "").split(",") if o.strip()]
+    if env("DATALAB_ANALYTICS_DSN"):
+        fields["analytics_dsn"] = SecretStr(env("DATALAB_ANALYTICS_DSN", ""))
     return Settings(**fields)

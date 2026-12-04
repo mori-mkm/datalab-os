@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getArtifact, getDatasetPreview, listRuns } from "./api";
+import { createRun, getArtifact, getDatasetPreview, getGraph, listRuns } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -42,5 +42,25 @@ describe("getDatasetPreview", () => {
     const fetchMock = stub({ ok: true, json: async () => preview });
     expect(await getDatasetPreview("run_1", 10)).toEqual(preview);
     expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/runs\/run_1\/dataset-preview\?limit=10$/);
+  });
+});
+
+describe("getGraph", () => {
+  it("without a mode sends today's request; with a mode asks for that graph", async () => {
+    const fetchMock = stub({ ok: true, json: async () => ({ nodes: [], edges: [] }) });
+    await getGraph();
+    await getGraph("analytics");
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/graph$/);
+    expect(String(fetchMock.mock.calls[1][0])).toMatch(/\/api\/graph\?mode=analytics$/);
+  });
+});
+
+describe("createRun", () => {
+  it("sends the question for analytics runs and keeps the old body otherwise", async () => {
+    const fetchMock = stub({ ok: true, json: async () => ({}) });
+    await createRun("analytics", undefined, "q?");
+    await createRun("real", "problem.example");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ mode: "analytics", question: "q?" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ mode: "real", config: "problem.example" });
   });
 });
