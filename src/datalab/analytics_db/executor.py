@@ -53,6 +53,26 @@ _DISCOVER = (
     "SELECT table_schema || '.' || table_name, column_name, data_type FROM information_schema.columns"
     " WHERE table_schema = 'analytics_sp' ORDER BY table_name, ordinal_position"
 )
+# Live observation of the session the catalog was read in (same base tables, by oid, as _ROLE_CHECK).
+_OBSERVE = (
+    "SELECT current_user, current_setting('transaction_read_only'), current_setting('statement_timeout'),"
+    " r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, ("
+    " SELECT count(*) FILTER (WHERE has_table_privilege(c.oid, 'SELECT'))"
+    " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE (n.nspname, c.relname) IN (('sales', 'orders'), ('sales', 'products'), ('crm', 'customers')))"
+    " FROM pg_roles r WHERE r.rolname = current_user"
+)
+# Data Explorer previews: the key is the only client input; SQL is fixed. LIMIT 21 = 20 shown + truncation probe.
+PREVIEW_LIMIT = 20
+PREVIEWS: dict[str, str] = {
+    "analytics_sp.orders_sp": (
+        "SELECT order_id, order_date, region, product_id, status, net_amount FROM analytics_sp.orders_sp"
+        " ORDER BY order_date, order_id LIMIT 21"
+    ),
+    "analytics_sp.products": (
+        "SELECT product_id, product_code, name FROM analytics_sp.products ORDER BY product_code, product_id LIMIT 21"
+    ),
+}
 
 
 class AnalyticsDbError(Exception):
@@ -112,7 +132,7 @@ def _session(dsn: str, timeout_ms: int, fn):
 
 
 def _execute(dsn: str, query: str, params: dict, *, limit: int, timeout_ms: int) -> dict:
-    """Internal: run a trusted query string. Only TEMPLATES (and tests) reach this; never exposed publicly."""
+    """Internal: run a trusted query string. Only TEMPLATES, PREVIEWS (and tests) reach this; never exposed publicly."""
 
     def work(cur, user):
         started = time.perf_counter()
@@ -146,11 +166,39 @@ def run_template(dsn: str, template_id: str, params: dict[str, date], *, limit: 
     }
 
 
+def _resources(cur) -> list[dict]:
+    resources: dict[str, list[dict]] = {}
+    for table, column, dtype in cur.execute(_DISCOVER).fetchall():
+        resources.setdefault(table, []).append({"name": column, "type": dtype})
+    return [{"name": name, "columns": cols} for name, cols in resources.items()]
+
+
 def discover(dsn: str) -> list[dict]:
+    return _session(dsn, 5000, lambda cur, _user: _resources(cur))
+
+
+def catalog(dsn: str) -> dict:
+    """Resources plus what the same restricted session observed about itself (role flags, privileges, settings)."""
+
     def work(cur, _user):
-        resources: dict[str, list[dict]] = {}
-        for table, column, dtype in cur.execute(_DISCOVER).fetchall():
-            resources.setdefault(table, []).append({"name": column, "type": dtype})
-        return [{"name": name, "columns": cols} for name, cols in resources.items()]
+        resources = _resources(cur)
+        user, read_only, timeout, sup, bypass, createrole, createdb, readable = cur.execute(_OBSERVE).fetchone()
+        enforcement = [
+            {"id": "not_superuser", "passed": not sup, "detail": f"rolsuper = {str(sup).lower()}"},
+            {"id": "no_bypassrls", "passed": not bypass, "detail": f"rolbypassrls = {str(bypass).lower()}"},
+            {"id": "no_createrole", "passed": not createrole, "detail": f"rolcreaterole = {str(createrole).lower()}"},
+            {"id": "no_createdb", "passed": not createdb, "detail": f"rolcreatedb = {str(createdb).lower()}"},
+            {"id": "no_base_table_select", "passed": readable == 0,
+             "detail": f"SELECT on {readable} of 3 base tables (sales.orders, sales.products, crm.customers)"},
+            {"id": "read_only_session", "passed": read_only == "on", "detail": f"transaction_read_only = {read_only} (set by the executor per transaction, not a grant)"},
+        ]
+        observed = {"current_user": user, "read_only": read_only == "on", "statement_timeout": timeout}
+        return {"resources": resources, "observed": observed, "enforcement": enforcement}
 
     return _session(dsn, 5000, work)
+
+
+def preview(dsn: str, resource: str) -> dict:
+    """First rows of an allowlisted view. `resource` is only a dict key; unknown keys raise before any I/O."""
+    sql = PREVIEWS[resource]
+    return {"resource": resource, "sql": sql, **_execute(dsn, sql, {}, limit=PREVIEW_LIMIT, timeout_ms=5000)}

@@ -62,6 +62,19 @@ Sem `DATALAB_ANALYTICS_TEST_DSN` no ambiente, os testes `analytics_db` são pula
 padrão verde sem Docker). Teste pulado não é aprovação do gate. Parar: `docker compose -f
 infra/analytics-db/docker-compose.yml stop` (não usar `down -v`: apaga o volume).
 
+### 1.2 Smoke de UI (ANALYTICS-002)
+
+O bundle do Control Plane embute a URL da API no build. Para rodar ao lado de outra instância, use portas próprias:
+
+```powershell
+.\scripts\start-local.ps1 -ApiPort 8010 -UiPort 3010          # ou API/UI já iniciadas
+$env:DATALAB_SMOKE_UI = "http://127.0.0.1:3010"; $env:DATALAB_SMOKE_API = "http://127.0.0.1:8010"
+.\.venv\Scripts\python.exe scripts\analytics_ui_smoke.py        # 10 casos + oracle; exit 0 = tudo passou
+```
+
+Saída: `workspace/evidence/analytics-002/ui_*.png` e `ui_smoke.json`. O smoke compara cada valor de tabela e de
+gráfico com o artefato da API, na forma exibida (`300.00` → `R$ 300,00`, `2026-10` → `outubro de 2026`).
+
 ## 2. Oracle de aceitação: fixture fixa
 
 A fixture abaixo é propositalmente pequena e exclusivamente sintética, separada de qualquer seed volumoso opcional. Uma linha equivale a um pedido; receita = soma do valor líquido dos pedidos concluídos no período, em BRL. Datas de início inclusivas e fim exclusivas; não contar cancelados. A fixture pode usar IDs arbitrários, mas não alterar valores esperados sem aprovação humana.

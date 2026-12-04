@@ -39,8 +39,8 @@ independent methodological review — with every decision, tool call, and handof
   topology the backend produces; it never re-implements or re-decides the workflow.
 - **Local-first** — zero paid APIs; the one optional LLM call (Ollama) narrates finished text and
   always has a labeled deterministic fallback.
-- **Engineering discipline** — 118 backend tests, 97 frontend tests, clean lint, clean production
-  build (exact commands in §10).
+- **Engineering discipline** — 278 backend tests (with the analytics DB), 141 frontend tests, clean lint,
+  clean production build (exact commands in §8).
 
 ## 2. Architecture
 
@@ -87,9 +87,23 @@ execution — `organization.py` documents this directly: *"Execution inside a de
 deterministic; there is no parallelism or dynamic delegation."* Those are roadmap items (§12), not what
 ships today.
 
-## 4. Operations Console
+## 4. Analytics Workspace and Operations Console
 
-`localhost:3000` is an **AI Data Science Operations Console** over the real run, not a chat UI:
+`localhost:3000` opens on the **Analytics Workspace**, a left-sidebar app with two areas:
+
+| Area | Page | Shows |
+|---|---|---|
+| Workspace | **Ask Data** (home) | Ask a business question in Portuguese (3 supported shapes: monthly revenue, revenue by product, two-month comparison), or click a suggested one. While it runs, the real agent steps. Then the answer: KPIs, chart, table, interpretation, limitations, independent review, sources and the executed SQL (collapsed), plus CSV export of the approved table. Refusals, clarifications, access denied, no data, DB unavailable and review rejection each get their own state. |
+| Workspace | **Data Explorer** | The authorized views, their columns and types, and a 20-row read-only preview of the allowlisted views (`GET /api/analytics/preview/{resource}`) |
+| Workspace | **Analyses / History** | Past analytics runs / all runs (Analytics, Data Science, Demo) with outcome. Reopening replays the saved run; it never re-queries |
+| Operations | **Agent Execution** | The console below: Run demo / Run real / Run real (leaky), past runs, and the per-run LangGraph graph (SQL Analytics or Data Science) with its tabs |
+| Operations | **Governance** | Configured policy vs what the live restricted session observed vs what PostgreSQL enforces (checked live) vs what is not verified |
+| Operations | **Diagnostics** | API, LLM and analytics DB status; graph metadata |
+
+The analytics data is a local synthetic PostgreSQL behind a fixed demo profile (`demo_sp`). It is **not**
+authentication, multi-tenancy or Unity Catalog. Setup and verification: `docs/analytics/`.
+
+Agent Execution keeps the original console tabs:
 
 | Tab | Shows |
 |---|---|
@@ -150,6 +164,13 @@ npm install
 npm run dev                                  # http://localhost:3000
 ```
 
+All-in-one, with the analytics database (needs Docker, the local `.env` files from
+`docs/analytics/VERIFICATION.md` §1.1 and a bootstrapped `datalab_analytics`):
+
+```powershell
+.\scripts\start-local.ps1                  # DB + API :8000 + production UI :3000, then open http://127.0.0.1:3000
+```
+
 Trigger a run from the CLI (or from the Control Plane once both are up):
 
 ```powershell
@@ -161,10 +182,10 @@ python -m datalab.main --demo                                  # no dataset, no 
 ## 8. Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                        # 118 passed
+.\.venv\Scripts\python.exe -m pytest -q                        # 208 passed, 70 DB tests skipped without DSNs (278 with them)
 
 cd apps\control-plane
-npm test                                                        # 97 passed
+npm test                                                        # 141 passed
 npm run lint                                                    # clean
 npm run build                                                   # clean production build
 ```

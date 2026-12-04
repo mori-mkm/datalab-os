@@ -14,6 +14,15 @@ Um analista de dados precisa obter respostas rápidas a perguntas de negócio so
 4. O sistema apresenta tabela, gráfico simples, cálculo e interpretação baseada em dados; mostra fontes, SQL, parâmetros não sensíveis, perfil efetivo e evidências de revisão.
 5. Perguntas não suportadas, ausência de dados, falhas ou acessos proibidos são explicitados; o sistema não inventa respostas.
 
+### Experiência de produto (ANALYTICS-002, aprovada pelo proprietário)
+
+O Control Plane passa a ter duas experiências: **Analytics Workspace** (Ask Data, Data Explorer, Analyses, History)
+como página inicial do analista, e **Operations Console** (Agent Execution, Governance, Diagnostics) preservando a
+observabilidade do grafo LangGraph, eventos, artefatos e revisão. O workspace apresenta resultados como análise de
+negócio (KPIs, gráfico, tabela, interpretação, limites, revisão, fontes e SQL em seções expansíveis); o console
+continua servindo a demonstrações técnicas, auditoria e debugging. O frontend formata e organiza, mas não recalcula
+métricas nem decide permissões; o perfil `demo_sp` continua fixo no servidor. Contrato: `tasks/ANALYTICS-002.md`.
+
 ## Base existente e restrições
 
 Referência remota inspecionada anteriormente: `mori-mkm/datalab-os`, `main`, commit `c7610ecdb7260a83af34abc44bd4e69fb8666b73` (README/arquivos consultados). O estado local deve ser confirmado; não foi executado nesta preparação.

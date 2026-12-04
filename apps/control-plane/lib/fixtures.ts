@@ -106,7 +106,14 @@ export const analyticsCatalog = (available = true) => ({
   available,
   error: available ? null : "unavailable",
   profile: analyticsQuery.profile,
-  resources: available ? [{ name: "s.v1", columns: [{ name: "code", type: "text" }] }] : [],
-  metric: { id: "revenue", label: "Metric fixture", definition: "sum(x)", period: "[start, end)", currency: "XYZ" },
+  resources: available
+    ? [
+        { name: "s.v1", columns: [{ name: "code", type: "text" }], preview: true },
+        { name: "s.v2", columns: [{ name: "zone", type: "text" }], preview: false },
+      ]
+    : [],
+  metric: { id: "revenue", label: "Metric fixture", definition: "sum(x)", period: "[start, end)", currency: "XYZ", sources: ["s.v1"] },
   examples: ["example one", "example two", "example three"],
+  observed: available ? { current_user: "role_fixture", read_only: true, statement_timeout: "9s" } : null,
+  enforcement: available ? [{ id: "enf_fixture", passed: true, detail: "enforced detail" }] : [],
 });

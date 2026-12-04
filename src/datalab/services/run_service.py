@@ -118,6 +118,8 @@ class RunService:
         info.current_phase = final["current_phase"]
         info.artifacts = final["artifacts"]
         info.review_verdict = final.get("review", {}).get("verdict")
+        if info.mode == "analytics":
+            info.analytics_outcome = final.get("analytics_answer", {}).get("outcome")
         info.finished_at = datetime.now(timezone.utc)
         if info.status == "rejected":
             ctx.emit(EventType.run_rejected, "Run rejected by the review", status="rejected")

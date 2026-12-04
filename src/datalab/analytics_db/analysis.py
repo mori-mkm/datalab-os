@@ -19,9 +19,9 @@ SCOPE_NOTE = "Consistency checks against the executed queries; not a guarantee o
 METRIC = {"id": "revenue", "label": "Receita", "definition": "sum(net_amount) where status = 'completed'",
           "period": "[start, end)", "currency": "BRL"}
 EXAMPLES = [
-    "Qual foi a receita de novembro de 2026?",
-    "Qual o ranking de produtos por receita em novembro de 2026?",
-    "Compare a receita de novembro de 2026 com outubro de 2026",
+    "Qual foi a receita de outubro de 2026?",
+    "Qual foi a receita por produto em novembro de 2026?",
+    "Compare a receita de outubro e novembro de 2026.",
 ]
 MONTHS = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
           "novembro", "dezembro"]

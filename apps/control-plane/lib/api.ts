@@ -1,4 +1,4 @@
-import type { AnalyticsCatalog, GraphMeta, Health, RunInfo, RunMode } from "./types";
+import type { AnalyticsCatalog, AnalyticsPreview, GraphMeta, Health, RunInfo, RunMode } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
@@ -11,9 +11,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /** No mode = the default (DS) graph, exactly today's request. */
 export const getGraph = (mode?: RunMode) => request<GraphMeta>(mode ? `/api/graph?mode=${mode}` : "/api/graph");
 export const getCatalog = () => request<AnalyticsCatalog>("/api/analytics/catalog");
+/** `resource` must be a catalog resource name with `preview: true`; unknown names are a 404. */
+export const getPreview = (resource: string) =>
+  request<AnalyticsPreview>(`/api/analytics/preview/${encodeURIComponent(resource)}`);
 export const getHealth = () => request<Health>("/health");
 export const getRun = (runId: string) => request<RunInfo>(`/api/runs/${runId}`);
-export const listRuns = (limit = 50) => request<RunInfo[]>(`/api/runs?limit=${limit}`);
+// 200 = the API maximum: Analyses filters this list client-side, so a small page would hide older analyses.
+export const listRuns = (limit = 200) => request<RunInfo[]>(`/api/runs?limit=${limit}`);
 export const createRun = (mode: RunMode, config?: string, question?: string) =>
   request<RunInfo>("/api/runs", {
     method: "POST",

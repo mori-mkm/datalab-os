@@ -1,4 +1,4 @@
-export type TabId = "overview" | "data" | "execution" | "collaboration" | "artifacts" | "results" | "review" | "report" | "analytics";
+export type TabId = "overview" | "data" | "execution" | "collaboration" | "artifacts" | "results" | "review" | "report";
 
 // All tabs are built now.
 const TABS: { id: TabId; label: string; enabled: boolean }[] = [
@@ -10,7 +10,6 @@ const TABS: { id: TabId; label: string; enabled: boolean }[] = [
   { id: "results", label: "Results", enabled: true },
   { id: "review", label: "Review", enabled: true },
   { id: "report", label: "Report", enabled: true },
-  { id: "analytics", label: "Analytics", enabled: true },
 ];
 
 export function TabNav({ active, onSelect }: { active: TabId; onSelect: (id: TabId) => void }) {

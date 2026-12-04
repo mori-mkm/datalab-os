@@ -3,12 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ControlPlane from "./page";
 import * as api from "@/lib/api";
-import { meta } from "@/lib/fixtures";
+import { analyticsCatalog, meta } from "@/lib/fixtures";
 import type { RunInfo } from "@/lib/types";
 
 vi.mock("@/lib/api", () => ({
   API_URL: "http://test", getGraph: vi.fn(), getHealth: vi.fn(), listRuns: vi.fn(),
-  getRun: vi.fn(), createRun: vi.fn(), streamUrl: (id: string) => `/api/runs/${id}/stream`,
+  getRun: vi.fn(), createRun: vi.fn(), getCatalog: vi.fn(), getArtifact: vi.fn(), streamUrl: (id: string) => `/api/runs/${id}/stream`,
 }));
 vi.mock("@/components/graph/ExecutionGraph", () => ({ ExecutionGraph: () => <div>Execution graph</div> }));
 vi.mock("@/components/ActivityFeed", () => ({ ActivityFeed: () => null }));
@@ -36,7 +36,7 @@ const pick = (run: RunInfo) => fireEvent.change(screen.getByRole("combobox", { n
 
 beforeEach(() => {
   vi.resetAllMocks();
-  window.history.replaceState(null, "", "/");
+  window.history.replaceState(null, "", "/?view=ops"); // the run-control tests below live in Agent Execution
   FakeSource.instances = [];
   vi.stubGlobal("EventSource", FakeSource);
   vi.mocked(api.getGraph).mockResolvedValue(meta);
@@ -44,6 +44,8 @@ beforeEach(() => {
   vi.mocked(api.listRuns).mockResolvedValue([a, b]);
   vi.mocked(api.getRun).mockImplementation(async (id) => id === a.run_id ? a : b);
   vi.mocked(api.createRun).mockResolvedValue(a);
+  vi.mocked(api.getCatalog).mockResolvedValue(analyticsCatalog() as never);
+  vi.mocked(api.getArtifact).mockRejectedValue(new Error("none"));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -139,7 +141,7 @@ describe("latest user action wins", () => {
 
   it.each(["select", "unmount"])("pending URL restore is invalidated by %s", async (action) => {
     const get = deferred<RunInfo>();
-    window.history.replaceState(null, "", `?run=${a.run_id}`);
+    window.history.replaceState(null, "", `?view=ops&run=${a.run_id}`); // explicit view: the page is known before the run loads
     vi.mocked(api.getRun).mockImplementation((id) => id === a.run_id ? get.promise : Promise.resolve(b));
     const view = render(<ControlPlane />);
     await ready();
@@ -151,5 +153,83 @@ describe("latest user action wins", () => {
     await act(async () => get.resolve(a));
     expect(FakeSource.instances).toHaveLength(action === "unmount" ? 0 : 1);
     if (action === "select") expect(window.location.search).toBe(`?run=${b.run_id}`);
+  });
+});
+
+describe("views and deep links", () => {
+  const q: RunInfo = { run_id: "run_20260103_120000_ef56", mode: "analytics", project_name: "analytics", status: "completed", question: "fixture question" };
+  const heading = (name: string) => screen.findByRole("heading", { name });
+  beforeEach(() => {
+    vi.mocked(api.listRuns).mockResolvedValue([q, a, b]);
+    vi.mocked(api.getRun).mockImplementation(async (id) => [q, a, b].find((r) => r.run_id === id)!);
+  });
+
+  it("lands on Ask Data with no URL state", async () => {
+    window.history.replaceState(null, "", "/");
+    render(<ControlPlane />);
+    expect(await heading("What would you like to analyze?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ask Data" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("button", { name: "Run demo" })).toBeNull();
+  });
+
+  it("?run=<analytics> without view opens Ask Data; ?run=<other> opens Agent Execution", async () => {
+    window.history.replaceState(null, "", `?run=${q.run_id}`);
+    const first = render(<ControlPlane />);
+    expect(await heading("fixture question")).toBeTruthy();
+    first.unmount();
+    window.history.replaceState(null, "", `?run=${a.run_id}`);
+    render(<ControlPlane />);
+    await ready();
+    expect(window.location.search).toBe(`?run=${a.run_id}`);
+  });
+
+  it("?view= wins and navigation keeps the URL in sync with the open run", async () => {
+    window.history.replaceState(null, "", `?view=governance&run=${a.run_id}`);
+    render(<ControlPlane />);
+    expect(await heading("Governance")).toBeTruthy();
+    await waitFor(() => expect(FakeSource.instances).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Data Explorer" }));
+    expect(window.location.search).toBe(`?view=explorer&run=${a.run_id}`);
+    fireEvent.click(screen.getByRole("button", { name: "Agent Execution" }));
+    expect(window.location.search).toBe(`?run=${a.run_id}`);
+    expect(screen.getByRole("button", { name: "Agent Execution" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("re-reads the data-source status on view change, so a DB that went down is not shown as Connected", async () => {
+    window.history.replaceState(null, "", "/");
+    render(<ControlPlane />);
+    expect(await heading("What would you like to analyze?")).toBeTruthy();
+    await waitFor(() => expect(api.getCatalog).toHaveBeenCalledTimes(1));
+    vi.mocked(api.getCatalog).mockResolvedValue({ ...analyticsCatalog(), available: false, error: "unavailable", resources: [], observed: null, enforcement: [] } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Diagnostics" }));
+    await waitFor(() => expect(api.getCatalog).toHaveBeenCalledTimes(2));
+    expect((await screen.findAllByText(/Unavailable/)).length).toBeGreaterThan(0);
+  });
+
+  it("History reopens an analysis in Ask Data by replay, never createRun", async () => {
+    window.history.replaceState(null, "", "?view=history");
+    render(<ControlPlane />);
+    expect(await heading("History")).toBeTruthy();
+    const rows = await screen.findAllByRole("button", { name: "Open" });
+    fireEvent.click(rows[0]);
+    expect(await heading("fixture question")).toBeTruthy();
+    expect(window.location.search).toBe(`?run=${q.run_id}`);
+    expect(FakeSource.instances).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "View agent execution" }));
+    expect(window.location.search).toBe(`?view=ops&run=${q.run_id}`);
+    expect(screen.getByText("Open this analysis in Ask Data")).toBeTruthy();
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it("asking from the landing creates one analytics run and stays in Ask Data", async () => {
+    window.history.replaceState(null, "", "/");
+    vi.mocked(api.createRun).mockResolvedValue(q);
+    render(<ControlPlane />);
+    fireEvent.click(await screen.findByText("example one"));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledWith("analytics", undefined, "example one"));
+    await waitFor(() => expect(window.location.search).toBe(`?run=${q.run_id}`));
+    fireEvent.click(screen.getByRole("button", { name: "← New analysis" }));
+    expect(await heading("What would you like to analyze?")).toBeTruthy();
+    expect(window.location.search).toBe("");
   });
 });

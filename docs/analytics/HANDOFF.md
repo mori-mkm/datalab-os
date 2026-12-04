@@ -1,3 +1,31 @@
+# Handoff — ANALYTICS-002 (atual) e ANALYTICS-001 (histórico)
+
+## ANALYTICS-002 — Analytics Workspace & Product Experience
+
+| Campo | Valor |
+| --- | --- |
+| Contrato | `tasks/ANALYTICS-002.md` (lead no papel de architect); handoffs `.claude/handoffs/analytics-002-{backend,frontend}.md` |
+| Branch / base | `feat/analytics-workspace` @ `d415fec` (árvore limpa ao iniciar) |
+| Baseline | pytest com DSNs 265 passed, exit 0; screenshots "antes" em `workspace/evidence/analytics-002/before/` (app do usuário em :3000/:8000, intocada) |
+| Estado | **READY_FOR_REVIEW** (aceite humano pendente; DONE só após aceite) |
+| Reviewer | APPROVE_WITH_NOTES. MINOR: contagem 140→141 no README (corrigida). NOTES corrigidas: docstring de `_execute` cita PREVIEWS; `observed.read_only` tipado `boolean` + fixture; FEATURE_MAP F15 explica que 3 checks são pré-condições (falha fechada `unsafe_role`); `start-local.ps1` restaura o diretório (`Push/Pop-Location`) e recusa `-SkipBuild` se o bundle não aponta para a API. Aceitas: flaky preexistente; arquivo `.tmp` transitório de escrita atômica (conferir `git status` antes do commit) |
+| Verificação final | vitest 141 passed, lint 0, build 0 (bundle padrão → `http://127.0.0.1:8000`); pytest sem DSNs 208/70 exit 0; com DSNs 278 passed exit 0 (antes das notas do reviewer, que só mudaram docstring/tipos/docs/script) |
+| Serviços | Meus :8010/:3010/:8020/:3020 parados. Os serviços do usuário em :3000/:8000 não estavam mais rodando no fim da sessão (causa não identificada; nenhum script desta sessão os encerrou de forma intencional). Container analytics-db rodando, volume preservado |
+| P2 | CSV feito (teste unitário). Base sintética ampliada e novas métricas **não iniciadas** (fora do essencial; oracle intocado) |
+| Evaluator | PASS. MEDIUM: status do banco não atualizava na sessão → corrigido (catálogo relido a cada troca de view e fim de run; teste em `page.test.tsx`; repro `evaluator/probe_dbdown.py` agora mostra Unavailable). LOW: rótulo "Enforced" do read-only → corrigido; `listRuns` 50 → 200; customers_sp no Explorer vs Governance, landing com run DS em segundo plano, idioma misto → aceitos. Detalhes: `.claude/handoffs/analytics-002-reviewer.md` |
+| Pós-correção | vitest 141 passed, lint 0; pytest com DSNs 278 passed exit 0; sem DSNs 208/70 exit 0; smoke 10/10 exit 0; `scripts/start-local.ps1` verificado em 8020/3020 |
+| Frontend (feito) | shell com sidebar, Ask Data, AnswerView, Data Explorer, Analyses/History, Governance, Diagnostics, CSV; aba Analytics removida (substituída). vitest 140 passed, lint 0 (reconferido pelo lead) |
+| Verificação do lead | pytest com DSNs: 1ª execução 277 passed + 1 failed = flaky preexistente `test_restart_reconstructs_*` (arquivos inalterados); 2ª execução 278 passed exit 0. Sem DSNs 208 passed / 70 skipped exit 0. Smoke UI 10/10 exit 0 com oracle. Evidências 1440/1366, DS real/leaky/demo, banco parado: `workspace/evidence/analytics-002/` |
+| Efeito colateral | `npm run build` reescreve `apps/control-plane/.next`, usado também pelo `next start` do usuário em :3000; ao final, rebuild com a URL padrão |
+| Backend (feito) | catálogo + `observed`/`enforcement`/`preview`/`metric.sources`; `GET /api/analytics/preview/{resource}` (allowlist orders_sp/products, 404 antes de I/O); `RunInfo.analytics_outcome`; EXAMPLES = 3 frases do prompt. pytest com DSNs 278 passed exit 0; sem DSNs 208 passed/70 skipped exit 0 (relato do agente; a reconferir) |
+
+**Próxima ação (humano):** `.\scripts\start-local.ps1`, abrir http://127.0.0.1:3000 e seguir o roteiro de aceite
+do relatório final; revisar o diff sobre `d415fec`; commitar. Próxima rodada sugerida: P2 (base sintética ampliada
+isolada do oracle + métricas pedidos/ticket médio com contrato do `ds-methodologist`), e um ticket para o flaky
+`test_restart_reconstructs_*` (corrida de leitura durante replace de `run.json` no Windows).
+
+---
+
 # Handoff — ANALYTICS-001
 
 **Estado inicial:** PROPOSTA / nenhuma etapa iniciada.  

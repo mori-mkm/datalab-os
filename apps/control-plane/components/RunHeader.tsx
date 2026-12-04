@@ -16,20 +16,13 @@ interface Props {
 }
 
 export function RunHeader({ view, now, health, backendError, busy, runs, onStart, onOpen }: Props) {
-  const llm = health?.llm.available
-    ? `Ollama · ${health.llm.model}`
-    : health
-      ? "LLM off · deterministic text"
-      : "backend unreachable";
   return (
     <header className="header">
       <div className="header__title">
-        <strong>DataLab OS</strong>
+        <strong>Agent Execution</strong>
         <span className="muted">{view.runId ?? "no run yet"}</span>
       </div>
       <div className="header__meta">
-        <span className="chip">LOCAL</span>
-        <span className={`chip ${health?.llm.available ? "chip--ok" : ""}`}>{llm}</span>
         {view.mode && <span className="chip">{view.mode === "demo" ? "DEMO WORKFLOW" : view.mode === "analytics" ? "ANALYTICS" : "REAL RUN"}</span>}
         {view.startedAt && <span className="muted">{formatDuration(view.startedAt, view.endedAt ?? now)}</span>}
         <StatusBadge status={view.status} />

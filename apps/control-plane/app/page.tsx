@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { ActivityFeed } from "@/components/ActivityFeed";
 import { AgentDetails } from "@/components/AgentDetails";
 import { ExecutionGraph } from "@/components/graph/ExecutionGraph";
@@ -14,8 +14,13 @@ import { ArtifactsTab } from "@/components/tabs/ArtifactsTab";
 import { ResultsTab } from "@/components/tabs/ResultsTab";
 import { ReviewTab } from "@/components/tabs/ReviewTab";
 import { ReportTab } from "@/components/tabs/ReportTab";
-import { AnalyticsTab } from "@/components/tabs/AnalyticsTab";
-import { API_URL, createRun, getGraph, getHealth, getRun, listRuns, streamUrl } from "@/lib/api";
+import { isView, Sidebar, type CatalogState, type View } from "@/components/shell/Sidebar";
+import { AskData } from "@/components/workspace/AskData";
+import { DataExplorer } from "@/components/workspace/DataExplorer";
+import { RunList } from "@/components/workspace/RunList";
+import { Governance } from "@/components/ops/Governance";
+import { Diagnostics } from "@/components/ops/Diagnostics";
+import { API_URL, createRun, getCatalog, getGraph, getHealth, getRun, listRuns, streamUrl } from "@/lib/api";
 import { applyEvent, initialView, type RunView } from "@/lib/events";
 import type { ExecutionEvent, GraphMeta, Health, RunInfo, RunMode } from "@/lib/types";
 
@@ -28,6 +33,18 @@ const reducer = (view: RunView, action: Action): RunView =>
 
 const TERMINAL = new Set(["run_completed", "run_rejected", "run_failed"]);
 
+/** Where a run opens when the URL names no view: analyses in Ask Data, everything else in Agent Execution. */
+const defaultView = (run: RunInfo | null): View => (run && run.mode !== "analytics" ? "ops" : "ask");
+
+/** Canonical URL: `view` is omitted when it is the run's default, so `?run=<id>` deep links keep working. */
+function writeUrl(page: View, run: RunInfo | null) {
+  const params = new URLSearchParams();
+  if (page !== defaultView(run)) params.set("view", page);
+  if (run) params.set("run", run.run_id);
+  const search = params.toString();
+  window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
+}
+
 export default function ControlPlane() {
   const [meta, setMeta] = useState<GraphMeta | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
@@ -39,6 +56,8 @@ export default function ControlPlane() {
   const [runs, setRuns] = useState<RunInfo[] | null>(null); // null: history unavailable, picker hidden
   const [runInfo, setRunInfo] = useState<RunInfo | null>(null); // the static fields (project, dataset) for the open run
   const [tab, setTab] = useState<TabId>("execution"); // Execution is today's unchanged default view
+  const [page, setPage] = useState<View | null>(null); // null until the URL (and its run) has been read
+  const [catalog, setCatalog] = useState<CatalogState>(null);
   const source = useRef<EventSource | null>(null);
   const opening = useRef(0); // latest open/start wins over a slower earlier getRun
   const mounted = useRef(false);
@@ -59,6 +78,21 @@ export default function ControlPlane() {
     );
   }, []);
 
+  const refreshCatalog = useCallback(() => {
+    getCatalog().then(
+      (value) => { if (mounted.current) setCatalog(value); },
+      () => { if (mounted.current) setCatalog("error"); },
+    );
+  }, []);
+
+  // Re-read the data-source status on every view change (the first view is covered by the mount effect).
+  const seenPage = useRef<View | null>(null);
+  useEffect(() => {
+    if (page === null) return;
+    if (seenPage.current !== null && seenPage.current !== page) refreshCatalog();
+    seenPage.current = page;
+  }, [page, refreshCatalog]);
+
   const attach = useCallback((runId: string) => {
     source.current?.close();
     const es = new EventSource(streamUrl(runId)); // the browser reconnects with Last-Event-ID; the reducer dedupes by seq
@@ -70,9 +104,10 @@ export default function ControlPlane() {
       if (TERMINAL.has(event.event_type)) {
         es.close();
         refreshRuns();
+        refreshCatalog(); // a run that just failed on the DB (or worked again) changes the source status
       }
     };
-  }, [refreshRuns]);
+  }, [refreshRuns, refreshCatalog]);
 
   // Same steps for a page-load restore, a new run and a history pick: reset the view, then replay + follow the stream.
   const show = useCallback(
@@ -90,20 +125,28 @@ export default function ControlPlane() {
     mounted.current = true;
     const ticket = ++opening.current;
     refreshRuns();
+    refreshCatalog();
+    const params = new URLSearchParams(window.location.search);
+    const urlView = params.get("view");
+    const asked = isView(urlView) ? urlView : null;
     (async () => {
       try {
         const [graph, healthInfo] = await Promise.all([graphFor(null), getHealth()]);
         if (cancelled) return;
         setMeta(graph);
         setHealth(healthInfo);
-        const runId = new URLSearchParams(window.location.search).get("run");
+        const runId = params.get("run");
+        if (asked || !runId) setPage(asked ?? "ask"); // known without the run: don't wait for its restore
         const run = runId ? await getRun(runId).catch(() => null) : null; // survives a page refresh
         const runGraph = run ? await graphFor(run.mode) : graph;
         if (cancelled || ticket !== opening.current) return;
         if (runId && !run) setBackendError(`Cannot open ${runId}: run not found`);
         show(runGraph, run);
+        setPage((current) => current ?? asked ?? defaultView(run)); // a view the user picked meanwhile wins
       } catch {
-        if (!cancelled) setBackendError(`Cannot reach the API at ${API_URL}. Start it: uvicorn datalab.api.app:app`);
+        if (cancelled) return;
+        setBackendError(`Cannot reach the API at ${API_URL}. Start it: uvicorn datalab.api.app:app`);
+        setPage((current) => current ?? asked ?? "ask");
       }
     })();
     return () => {
@@ -114,7 +157,7 @@ export default function ControlPlane() {
       source.current?.close();
       source.current = null;
     };
-  }, [show, refreshRuns, graphFor]);
+  }, [show, refreshRuns, refreshCatalog, graphFor]);
 
   useEffect(() => {
     if (view.status !== "running") return;
@@ -139,7 +182,7 @@ export default function ControlPlane() {
       const graph = await graphFor(run.mode);
       if (!mounted.current || ticket !== opening.current) return;
       show(graph, run);
-      window.history.replaceState(null, "", `?run=${run.run_id}`);
+      writeUrl(page ?? "ask", run);
       setBackendError(null);
       getHealth().then((value) => { if (mounted.current && ticket === opening.current) setHealth(value); }, () => undefined);
     } catch (error) {
@@ -149,7 +192,8 @@ export default function ControlPlane() {
     }
   };
 
-  const openRun = async (runId: string) => {
+  /** Replay of a stored run (never createRun). `target` = the view to show it in; default: stay where we are. */
+  const openRun = async (runId: string, target?: View) => {
     if (!meta) return;
     const ticket = ++opening.current;
     try {
@@ -158,73 +202,147 @@ export default function ControlPlane() {
       if (!mounted.current || ticket !== opening.current) return;
       setSelected(null);
       show(graph, run);
-      window.history.replaceState(null, "", `?run=${run.run_id}`);
+      const next = target ?? page ?? defaultView(run);
+      setPage(next);
+      writeUrl(next, run);
       setBackendError(null);
     } catch {
       if (mounted.current && ticket === opening.current) setBackendError(`Cannot open ${runId}: run not found`);
     }
   };
 
+  const navigate = (next: View) => {
+    setPage(next);
+    writeUrl(next, runInfo);
+  };
+
+  // Back to the Ask Data landing: detaches from the open run (nothing is cancelled, deleted or re-run).
+  const closeRun = () => {
+    opening.current += 1;
+    source.current?.close();
+    source.current = null;
+    show(graphs.current.default ?? meta!, null);
+    setPage("ask");
+    writeUrl("ask", null);
+  };
+
+  const ask = (question: string) => start("analytics", undefined, question);
+  const analyticsRun = (runInfo?.mode ?? view.mode) === "analytics";
+  const workspace = (content: ReactNode) => (
+    <main className="workspace">
+      <div className="workspace__inner">
+        {backendError && <div className="banner banner--bad" role="alert">{backendError}</div>}
+        {content}
+      </div>
+    </main>
+  );
+
   return (
-    <div className="app">
-      <RunHeader
-        view={view}
-        now={now}
-        health={health}
-        backendError={backendError}
-        busy={busy}
-        runs={runs}
-        onStart={start}
-        onOpen={openRun}
-      />
-      <TabNav active={tab} onSelect={setTab} />
-      {tab === "execution" && (
-        <>
-          <main className="main">
-            <div className="canvas">
-              {meta ? (
-                <ExecutionGraph meta={meta} view={view} now={now} selected={selected} onSelect={setSelected} />
-              ) : (
-                <div className="muted center">{backendError ? "Graph unavailable" : "Loading graph…"}</div>
-              )}
+    <div className="shell">
+      <Sidebar active={page} catalog={catalog} health={health} onNavigate={navigate} />
+      {page === null && workspace(<div className="muted">Loading…</div>)}
+      {page === "ask" &&
+        workspace(
+          <AskData
+            view={view}
+            run={runInfo}
+            meta={meta}
+            catalog={catalog}
+            runs={runs}
+            now={now}
+            busy={busy || !health}
+            onAsk={ask}
+            onOpen={(id) => openRun(id, "ask")}
+            onNavigate={navigate}
+            onNew={closeRun}
+          />,
+        )}
+      {page === "explorer" && workspace(<DataExplorer key={JSON.stringify(catalog)} catalog={catalog} onRefresh={refreshCatalog} />)}
+      {page === "analyses" &&
+        workspace(
+          <RunList
+            key="analyses"
+            title="Analyses"
+            description="Questions answered by the analytics agents. Opening one replays it; nothing is re-run."
+            runs={runs}
+            analyticsOnly
+            onOpen={(id, ops) => openRun(id, ops ? "ops" : "ask")}
+          />,
+        )}
+      {page === "history" &&
+        workspace(
+          <RunList
+            key="history"
+            title="History"
+            description="Every run, newest first. Opening one replays its stored events; nothing is re-run."
+            runs={runs}
+            onOpen={(id, ops) => {
+              const run = runs?.find((r) => r.run_id === id);
+              openRun(id, ops || run?.mode !== "analytics" ? "ops" : "ask");
+            }}
+          />,
+        )}
+      {page === "governance" && workspace(<Governance catalog={catalog} />)}
+      {page === "diagnostics" && workspace(<Diagnostics catalog={catalog} onRefreshCatalog={refreshCatalog} />)}
+      {page === "ops" && (
+        <div className="app">
+          <RunHeader
+            view={view}
+            now={now}
+            health={health}
+            backendError={backendError}
+            busy={busy}
+            runs={runs}
+            onStart={start}
+            onOpen={openRun}
+          />
+          {analyticsRun && view.runId && (
+            <div className="banner">
+              This run is an analysis.{" "}
+              <button className="link" onClick={() => navigate("ask")}>Open this analysis in Ask Data</button>
             </div>
-            {meta && selected && (meta.edges.some((e) => e.id === selected) ? (
-              <HandoffInspector
-                edgeId={selected}
-                meta={meta}
-                view={view}
-                onSelect={setSelected}
-                onClose={() => setSelected(null)}
-              />
-            ) : (
-              <AgentDetails
-                nodeId={selected}
-                meta={meta}
-                view={view}
-                now={now}
-                onSelect={setSelected}
-                onClose={() => setSelected(null)}
-              />
-            ))}
-          </main>
-          {meta && <ActivityFeed events={view.events} meta={meta} />}
-        </>
-      )}
-      {tab === "overview" && meta && <OverviewTab key={view.runId ?? "none"} meta={meta} view={view} run={runInfo} now={now} />}
-      {tab === "data" && <DataTab key={view.runId ?? "none"} view={view} run={runInfo} />}
-      {tab === "collaboration" && meta && <HandoffTimeline key={view.runId ?? "none"} view={view} meta={meta} />}
-      {tab === "artifacts" && <ArtifactsTab key={view.runId ?? "none"} view={view} />}
-      {tab === "results" && <ResultsTab key={view.runId ?? "none"} view={view} run={runInfo} now={now} />}
-      {tab === "review" && <ReviewTab key={view.runId ?? "none"} view={view} />}
-      {tab === "report" && <ReportTab key={view.runId ?? "none"} view={view} />}
-      {tab === "analytics" && (
-        <AnalyticsTab
-          key={view.runId ?? "none"}
-          view={view}
-          run={runInfo}
-          busy={busy || !health}
-          onAsk={(question) => start("analytics", undefined, question)}
-        />
+          )}
+          <TabNav active={tab} onSelect={setTab} />
+          {tab === "execution" && (
+            <>
+              <main className="main">
+                <div className="canvas">
+                  {meta ? (
+                    <ExecutionGraph meta={meta} view={view} now={now} selected={selected} onSelect={setSelected} />
+                  ) : (
+                    <div className="muted center">{backendError ? "Graph unavailable" : "Loading graph…"}</div>
+                  )}
+                </div>
+                {meta && selected && (meta.edges.some((e) => e.id === selected) ? (
+                  <HandoffInspector
+                    edgeId={selected}
+                    meta={meta}
+                    view={view}
+                    onSelect={setSelected}
+                    onClose={() => setSelected(null)}
+                  />
+                ) : (
+                  <AgentDetails
+                    nodeId={selected}
+                    meta={meta}
+                    view={view}
+                    now={now}
+                    onSelect={setSelected}
+                    onClose={() => setSelected(null)}
+                  />
+                ))}
+              </main>
+              {meta && <ActivityFeed events={view.events} meta={meta} />}
+            </>
+          )}
+          {tab === "overview" && meta && <OverviewTab key={view.runId ?? "none"} meta={meta} view={view} run={runInfo} now={now} />}
+          {tab === "data" && <DataTab key={view.runId ?? "none"} view={view} run={runInfo} />}
+          {tab === "collaboration" && meta && <HandoffTimeline key={view.runId ?? "none"} view={view} meta={meta} />}
+          {tab === "artifacts" && <ArtifactsTab key={view.runId ?? "none"} view={view} />}
+          {tab === "results" && <ResultsTab key={view.runId ?? "none"} view={view} run={runInfo} now={now} />}
+          {tab === "review" && <ReviewTab key={view.runId ?? "none"} view={view} />}
+          {tab === "report" && <ReportTab key={view.runId ?? "none"} view={view} />}
+        </div>
       )}
     </div>
   );

@@ -25,3 +25,4 @@ class RunInfo(BaseModel):
     finished_at: datetime | None = None
     dataset: str | None = None  # file name of the dataset (real runs only)
     question: str | None = None  # analytics runs only
+    analytics_outcome: str | None = None  # analytics_answer.outcome of a finished analytics run
