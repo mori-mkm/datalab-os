@@ -216,6 +216,16 @@ class TestRuntimeRole:
         "SELECT 1; UPDATE sales.orders SET net_amount = 0",
         "WITH d AS (DELETE FROM analytics_sp.orders_sp RETURNING *) SELECT count(*) FROM d",
         "WITH d AS (UPDATE sales.orders SET net_amount = 0 RETURNING *) SELECT count(*) FROM d",
+        # large objects bypass table privileges: every create/write/open/delete entry point is revoked
+        "SELECT lo_create(0)",
+        "SELECT lo_creat(-1)",
+        "SELECT lo_from_bytea(0, decode('00', 'hex'))",
+        "SELECT lo_put(1, 0, decode('00', 'hex'))",
+        "SELECT lo_open(1, 131072)",
+        "SELECT lowrite(0, decode('00', 'hex'))",
+        "SELECT lo_truncate(0, 0)",
+        "SELECT lo_unlink(1)",
+        "SELECT lo_import('/etc/hostname')",
     ]
 
     @pytest.mark.parametrize("stmt", FORBIDDEN)
@@ -262,6 +272,27 @@ class TestRuntimeRole:
         with pytest.raises(psycopg.OperationalError) as exc:
             psycopg.connect(make_conninfo(TEST_DSN, dbname=dbname, connect_timeout="5")).close()
         assert "CONNECT privilege" in str(exc.value) or "permission denied" in str(exc.value)
+
+    def test_v03_executor_forces_read_only_and_timeout_even_without_role_defaults(self):
+        """A role can ALTER its own defaults (no Postgres mechanism stops that); the executor must not rely on them."""
+        try:
+            with _admin_test_db() as conn:
+                conn.execute("ALTER ROLE datalab_analyst_sp RESET default_transaction_read_only")
+                conn.execute("ALTER ROLE datalab_analyst_sp RESET statement_timeout")
+            with _runtime() as conn:
+                assert conn.execute("SHOW transaction_read_only").fetchone()[0] == "off"  # defaults really gone
+            rec = executor._execute(
+                TEST_DSN, "SELECT current_setting('transaction_read_only') AS ro, current_setting('statement_timeout') AS t",
+                {}, limit=1, timeout_ms=1234,
+            )
+            assert rec["rows"] == [{"ro": "on", "t": "1234ms"}]
+            with pytest.raises(AnalyticsDbError) as exc:
+                executor._execute(TEST_DSN, "CREATE TEMP TABLE pwned (i int)", {}, limit=1, timeout_ms=1000)
+            assert exc.value.code == "query_failed"
+        finally:
+            bootstrap(TEST_DB)  # init.sql restores the role defaults
+        with _runtime() as conn:
+            assert conn.execute("SHOW transaction_read_only").fetchone()[0] == "on"
 
     # ---------- V04 database keeps defending without the validator ----------
 

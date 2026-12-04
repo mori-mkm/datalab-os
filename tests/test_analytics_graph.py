@@ -50,7 +50,7 @@ def _read(settings, run_id: str, name: str):
 
 
 def _files(settings, run_id: str) -> set[str]:
-    return {p.name for p in (settings.workspace_dir / run_id).iterdir()} - {"run.json", "events.jsonl"}
+    return {p.name for p in (settings.workspace_dir / run_id).iterdir() if p.suffix != ".tmp"} - {"run.json", "events.jsonl"}
 
 
 @pytest.fixture
@@ -134,6 +134,7 @@ def test_parser_supported_questions(question, intent, params):
 REFUSED = [
     ("Qual foi a receita de novembro?", "clarification_needed"),  # no year
     ("Qual foi o lucro de novembro de 2026?", "unsupported"),  # unknown metric
+    ("Compare outubro e novembro de 2026", "clarification_needed"),  # no metric named
     ("Qual o ticket médio de novembro de 2026?", "unsupported"),
     ("Compare a receita de novembro de 2026 com novembro de 2026", "clarification_needed"),  # same month twice
     ("Compare a receita de novembro e novembro de 2026", "clarification_needed"),
@@ -160,6 +161,33 @@ def test_v06_refused_questions_are_traceable_runs_without_query_or_numbers(servi
     assert answer["figures"] is None and answer["table"] is None and answer["chart"] is None
     assert answer["claims"] == [] and answer["truncated"] is False
     assert answer["message"] and not any(ch.isdigit() for ch in answer["message"] + answer["narrative"])
+
+
+@pytest.mark.parametrize(("question", "outcome", "reason"), [
+    ("Qual foi a receita do Ceará em novembro de 2026?", "unsupported", "unrecognized_terms"),
+    ("Qual foi a receita em 15 de novembro de 2026?", "unsupported", "unrecognized_terms"),
+    ("Qual foi a receita​ do R​J em novembro de 2026?", "forbidden", "out_of_scope_region"),
+    ("Qual foi a receita do R.J. em novembro de 2026?", "forbidden", "out_of_scope_region"),
+    ("Qual foi a receita de novembro de 2026 e o e-mail?", "forbidden", "sensitive_field"),
+    ("Compare a receita de outubro a dezembro de 2026", "unsupported", "unsupported_shape"),  # range
+    ("Compare a receita de outubro de 2026 a dezembro de 2026", "unsupported", "unsupported_shape"),
+    ("Compare a receita de outubro 2026 a dezembro 2026", "unsupported", "unsupported_shape"),
+    ("Compare a receita de outubro/2026 a dezembro/2026", "unsupported", "unsupported_shape"),
+    ("Qual a receita de outubro e novembro de 2026?", "unsupported", "unsupported_shape"),  # no comparison word
+])
+def test_parser_allowlist_reasons(question, outcome, reason):
+    parsed = parse_question(question)
+    assert (parsed["outcome"], parsed["reason"]) == (outcome, reason)
+
+
+def test_parser_article_a_between_months_is_not_a_range():
+    parsed = parse_question("Compare a receita de novembro com a de outubro de 2026")
+    assert parsed["params"] == {"earlier": "2026-10", "later": "2026-11"}
+
+
+def test_v08_hand_built_intent_that_contradicts_the_question_is_rejected():
+    intent = {**NOV_INTENT, "question": "Qual foi a receita em 15 de novembro de 2026?"}  # misparse claimed as Nov
+    assert "intent_template" in _failed(intent, NOV_QUERY, build_answer(intent, NOV_QUERY))
 
 
 def test_catalog_examples_are_supported_questions(client_for, settings):
@@ -387,7 +415,7 @@ def test_v07_unreachable_database_is_sanitized(service, settings):
     info = service.run_sync("analytics", question=Q_NOV)
     _assert_error_run(service, settings, info, "unavailable")
     run_dir = settings.workspace_dir / info.run_id
-    dump = "".join(p.read_text(encoding="utf-8") for p in run_dir.iterdir())
+    dump = "".join(p.read_text(encoding="utf-8") for p in run_dir.iterdir() if p.suffix != ".tmp")
     leaked = [s for s in (secret, "127.0.0.1", "postgresql://") if s in dump or s in info.error]
     assert leaked == []
 
@@ -537,10 +565,21 @@ def test_v08_no_sensitive_sentinel_or_password_anywhere(client_for, db_settings)
         info = _wait(client, run_id)
         texts += [json.dumps(info), client.get(f"/api/runs/{run_id}/events").text]
         texts += [client.get(f"/api/runs/{run_id}/artifacts/{name}").text for name in info["artifacts"]]
-        texts += [p.read_text(encoding="utf-8") for p in (db_settings.workspace_dir / run_id).iterdir()]
+        texts += [p.read_text(encoding="utf-8") for p in (db_settings.workspace_dir / run_id).iterdir()
+                  if p.suffix != ".tmp"]  # RunStore may be mid-write of run.json.tmp
     secrets = ["SENSITIVE_FIXTURE_ONLY", conninfo_to_dict(TEST_DSN).get("password"),
                conninfo_to_dict(ADMIN_DSN).get("password"), os.environ.get("DATALAB_ANALYTICS_ADMIN_PASSWORD"),
                os.environ.get("DATALAB_ANALYTICS_RUNTIME_PASSWORD")]
     blob = "\n".join(texts)
     leaked = [i for i, s in enumerate(secrets) if s and s in blob]  # indexes only: never print a secret
     assert leaked == []
+
+
+@pytest.mark.parametrize(("question", "intent"), [  # literal examples from docs/analytics/FEATURE_MAP.md (F07)
+    ("Qual foi a receita de novembro de 2026?", "monthly_revenue"),
+    ("Qual produto teve maior receita em novembro de 2026?", "revenue_by_product"),
+    ("Compare a receita de outubro e novembro de 2026", "revenue_comparison"),
+])
+def test_feature_map_example_questions_are_supported(question, intent):
+    parsed = parse_question(question)
+    assert parsed["outcome"] == "supported" and parsed["intent"] == intent

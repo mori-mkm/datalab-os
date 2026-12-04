@@ -23,7 +23,8 @@ OUT = Path(__file__).resolve().parents[1] / "workspace" / "evidence" / "analytic
 CASES = [  # (slug, question, expected outcome in analytics_answer.json)
     ("monthly", "Qual foi a receita de novembro de 2026?", "answered"),
     ("ranking", "Qual produto teve maior receita em novembro de 2026?", "answered"),
-    ("comparison", "Compare outubro e novembro de 2026", "answered"),
+    ("comparison", "Compare a receita de outubro e novembro de 2026", "answered"),
+    ("no_metric", "Compare outubro e novembro de 2026", "clarification_needed"),
     ("forbidden_rj", "Qual foi a receita do RJ em novembro de 2026?", "forbidden"),
     ("no_year", "Qual foi a receita de novembro?", "clarification_needed"),
 ]
@@ -36,8 +37,10 @@ def api(path: str):
 
 def ask(page: Page, question: str) -> str:
     page.get_by_label("Question").fill(question)
+    before = parse_qs(urlparse(page.url).query).get("run", [None])[0]
     page.get_by_role("button", name="Ask", exact=True).click()
-    page.wait_for_function("() => new URLSearchParams(location.search).get('run')", timeout=10_000)
+    page.wait_for_function("(b) => { const r = new URLSearchParams(location.search).get('run'); return r && r !== b; }",
+                           arg=before, timeout=10_000)
     run_id = parse_qs(urlparse(page.url).query)["run"][0]
     for _ in range(120):  # wait for the backend to finish the run
         if api(f"/api/runs/{run_id}")["status"] in ("completed", "rejected", "error"):
@@ -55,7 +58,7 @@ def main() -> int:
         page = browser.new_page(viewport={"width": 1400, "height": 1000})
         page.goto(UI)
         page.get_by_role("button", name="Analytics", exact=True).click()
-        page.get_by_text("Profile").wait_for(timeout=10_000)
+        page.get_by_role("heading", name="Profile").wait_for(timeout=10_000)
         for slug, question, expected in CASES:
             run_id = ask(page, question)
             info = api(f"/api/runs/{run_id}")

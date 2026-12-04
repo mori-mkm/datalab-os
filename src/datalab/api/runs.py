@@ -7,7 +7,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
 from datalab.api.events import event_stream, replay_stream
-from datalab.schemas.event import ExecutionEvent
+from datalab.schemas.event import EventType, ExecutionEvent
 from datalab.schemas.problem import load_problem
 from datalab.schemas.run import RunInfo, RunMode
 from datalab.services.artifacts import _scrub
@@ -98,14 +98,22 @@ async def stream_events(
 
 @router.get("/runs/{run_id}/artifacts/{name}")
 def get_artifact(run_id: str, name: str, request: Request) -> Response:
-    """Raw content of one artifact belonging to that run. `name` is only ever used as a dict-key lookup into
-    `info.artifacts` (never joined raw onto a path) — that dict is server-written, so this cannot escape the
-    run directory."""
+    """Raw content of one artifact belonging to that run. `name` is only ever used as a lookup key into
+    server-written data (never joined raw onto a path), so this cannot escape the run directory:
+    `info.artifacts` (set when the run ends) or, while the run is live or after it failed, the names announced
+    by the run's own `artifact_created` events (`RunContext` writes those at `<run_dir>/<name>`)."""
     info = _known_run(request, run_id)
-    if name not in info.artifacts:
+    service = _service(request)
+    relative = info.artifacts.get(name)
+    if relative is None:
+        announced = {
+            e.data.get("artifact") for e in service.events(run_id) or [] if e.event_type == EventType.artifact_created
+        }
+        relative = name if name in announced else None
+    if relative is None:
         raise HTTPException(404, f"artifact '{name}' not found for run '{run_id}'")
-    settings = _service(request).settings
-    path = settings.workspace_dir / run_id / info.artifacts[name]
+    settings = service.settings
+    path = settings.workspace_dir / run_id / relative
     if not path.is_file():
         raise HTTPException(404, f"artifact '{name}' not found for run '{run_id}'")
     content_type = _CONTENT_TYPES.get(path.suffix.lower(), "text/plain")

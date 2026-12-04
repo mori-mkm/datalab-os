@@ -108,3 +108,12 @@ REVOKE ALL ON ALL TABLES IN SCHEMA sales, crm, analytics_sp FROM PUBLIC, datalab
 REVOKE ALL ON SCHEMA sales, crm FROM datalab_analyst_sp;
 GRANT USAGE ON SCHEMA analytics_sp TO datalab_analyst_sp;
 GRANT SELECT ON analytics_sp.orders_sp, analytics_sp.products, analytics_sp.customers_sp TO datalab_analyst_sp;
+
+-- Large objects bypass table privileges: no PUBLIC EXECUTE on any function that creates, writes, opens or deletes one
+-- (per database; pg_catalog functions are owned by the bootstrap superuser).
+REVOKE EXECUTE ON FUNCTION
+  pg_catalog.lo_create(oid), pg_catalog.lo_creat(integer), pg_catalog.lo_from_bytea(oid, bytea),
+  pg_catalog.lo_put(oid, bigint, bytea), pg_catalog.lo_open(oid, integer), pg_catalog.lowrite(integer, bytea),
+  pg_catalog.lo_truncate(integer, integer), pg_catalog.lo_truncate64(integer, bigint), pg_catalog.lo_unlink(oid),
+  pg_catalog.lo_import(text), pg_catalog.lo_import(text, oid), pg_catalog.lo_export(oid, text)
+FROM PUBLIC;

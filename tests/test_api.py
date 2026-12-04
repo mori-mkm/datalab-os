@@ -209,6 +209,24 @@ def test_get_artifact_returns_raw_content_and_404s_on_unknown_run_or_name(client
     assert client.get(f"/api/runs/{run_id}/artifacts/..%2Fproblem.example.yaml").status_code == 404
 
 
+def test_get_artifact_serves_announced_artifact_while_run_is_live(client):
+    """The UI fetches an artifact on its artifact_created event, before RunInfo.artifacts is filled at run end."""
+    from datalab.schemas.event import EventType
+
+    service = client.app.state.runs
+    info, _ = service.create("demo")  # created, not executed: info.artifacts stays {}
+    run_dir = service.settings.workspace_dir / info.run_id
+    (run_dir / "live.json").write_text('{"ok": true}', encoding="utf-8")
+    (run_dir / "unannounced.json").write_text("{}", encoding="utf-8")
+    service.bus.emit(info.run_id, EventType.artifact_created, artifact="live.json")
+    assert service.get(info.run_id).artifacts == {}
+
+    response = client.get(f"/api/runs/{info.run_id}/artifacts/live.json")
+    assert response.status_code == 200 and response.json() == {"ok": True}
+    assert client.get(f"/api/runs/{info.run_id}/artifacts/unannounced.json").status_code == 404
+    assert client.get(f"/api/runs/{info.run_id}/artifacts/..%2F..%2Fpyproject.toml").status_code == 404
+
+
 def test_dataset_preview_real_run_has_rows_demo_run_is_unavailable(client):
     real_id = client.post("/api/runs", json={"mode": "real", "config": "problem.example"}).json()["run_id"]
     _wait_finished(client, real_id)

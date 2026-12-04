@@ -15,12 +15,22 @@ Mantenha este arquivo curto e atualizado a cada gate ou antes de trocar Claude p
 | Baseline backend/frontend | PASS: pytest 118 passed (exit 0); vitest 97 passed (exit 0); lint exit 0; build exit 0 |
 | Ambiente SQL/Docker | Python 3.11.9 (.venv), Node 24.18, npm 11.16, Docker 29.7.2 (Desktop iniciado nesta sessão); sem PostgreSQL nativo; porta 55432 livre |
 | Etapa A — Banco e proteção | PASS (Gate A V01–V04, V07) — ver "Gate A" abaixo |
-| Etapa B — Análise e revisão | NOT_STARTED |
-| Etapa C — Control Plane | NOT_STARTED |
-| Revisão independente | NOT_RUN |
-| Aceite humano | PENDENTE |
+| Etapa B — Análise e revisão | PASS (Gate B V05–V08) |
+| Etapa C — Control Plane | PASS (Gate C V09–V10 em browser real); V11 pendente da revisão |
+| Revisão independente | Evaluator: FAIL → H1/M2/M1/L2/L3 corrigidos e reverificados. Reviewer independente: **APPROVE_WITH_NOTES**; seu finding MINOR (faixa "outubro 2026 a dezembro 2026" respondida como comparação) corrigido com teste |
+| Estado da entrega | **READY_FOR_REVIEW** (aceite humano pendente; DONE só após aceite) |
+| Verificação final (04/12, ~06:35) | pytest com DSNs 265 passed exit 0; sem DSNs 199 passed / 66 skipped exit 0; vitest 105 passed; lint 0; build 0; smoke UI 6/6 PASS. Base: `42a00ad` (commit do Matheus durante a sessão) + diff não commitado |
+| Serviços | API e UI parados; container `analytics-db-analytics-db-1` parado (volume `datalab_analytics_pg` preservado) |
 
-**Próxima ação:** confirmar instruções aplicáveis, inspecionar estado local e executar baseline. Depois iniciar etapa A, se autorizada. Não criar outra arquitetura antes de verificar a atual.
+**Próxima ação (humano):** confirmar decisão D1 (pergunta sem métrica → esclarecimento); decidir manter
+`tests/test_analytics_adversarial.py` (agora regressões, passa); revisar o diff sobre `42a00ad` e commitar.
+Para reproduzir: `VERIFICATION.md` §1.1 + `scripts/analytics_ui_smoke.py`.
+
+Riscos remanescentes aceitos: parser de vocabulário fechado recusa frases legítimas fora da lista (direção
+segura); o papel runtime pode alterar os próprios defaults (executor força READ ONLY + timeout por transação);
+flaky preexistente `test_restart_reconstructs_...`; perfil fixo de demo não é autenticação nem Unity Catalog.
+Futuro (não implementado): pontos de extensão para outro provedor = `analytics_db/executor.py` (execução +
+identidade) e `discover()`/catálogo (descoberta); Unity Catalog/Gateway, auth e Text-to-SQL ficam para rodadas 2–4.
 
 ## Plano de execução (lead, 04/12/2026)
 
@@ -53,6 +63,47 @@ Credenciais locais aleatórias, git-ignored: `.env` (somente DSNs do papel runti
   em arquivo/Git). Senha rotacionada pelo lead e bootstrap reaplicado; testes repassaram com a nova senha.
 - Residual em correção na etapa B: papel runtime ainda conecta ao banco `postgres` (sem acesso a tabelas).
   Funções built-in executáveis por PUBLIC (ex. `pg_sleep`) limitadas pelo timeout — aceito, registrado.
+
+## Gate B — evidência (04/12/2026)
+
+- Arquivos: `src/datalab/analytics_db/analysis.py` (parser rules-v1, cálculo, narrativa, `review()` com
+  recomputação própria), `graphs/sql_analytics.py` (grafo separado: `sql_analyst.{intent,executor,analyst}` →
+  `sql_review`), `api/analytics.py` (`GET /api/analytics/catalog`), aditivos em `schemas/run.py`, `state.py`,
+  `api/runs.py`, `api/graph.py` (`?mode=`), `services/run_service.py`, `main.py` (`--analytics`),
+  `tests/test_analytics_graph.py`, `tests/graph_ds_snapshot.json`.
+- `pytest -q` com DSNs: 224 passed no gate B (final: 265, ver tabela). Sem DSNs: 168/56 no gate B (final: 199/66).
+- Oracle (literais nos testes, não importados do produto): out 300.00/2, nov 210.00/2, dez 50.00/1, ranking
+  B 150.00 > A 60.00, nov vs out −90.00 / −30.00%; mutação O04 +10 → nov 220.00 (restaurado).
+- Finding do lead (HIGH, corrigido): `review()` reusava `build_answer` (mesmo código do cálculo) → bug de
+  cálculo seria aprovado. Agora recomputa de forma independente; testes injetam pct sobre o mês errado, sinal
+  do delta invertido e ranking trocado → REJECTED.
+- Falha concorrente observada: duas suítes simultâneas no mesmo banco de teste → teste de mutação falhou;
+  isolado passa. Regra: uma suíte por vez.
+- Flaky PREEXISTENTE (arquivos não alterados nesta sprint): `tests/test_api.py::test_restart_reconstructs_...`
+  falha ~1/15 isolado (PermissionError do Windows ao ler `run.json` durante replace). Não corrigido (fora de escopo).
+
+## Gate C — evidência (04/12/2026)
+
+- UI (`components/tabs/AnalyticsTab.tsx`, `page.tsx` com grafo por modo, `api.ts`, `types.ts`): vitest 105 passed,
+  lint 0, build 0 (relato do agente; repetir na verificação final).
+- Smoke real com Playwright + Edge do sistema: `scripts/analytics_ui_smoke.py` (API :8000 + `npm run start` :3000).
+  6/6 PASS (mensal, ranking, comparação, sem métrica, RJ proibido, sem ano); valores da tabela/gráfico iguais
+  aos artefatos da API; SQL, identidade `datalab_analyst_sp` e checks visíveis. Evidência:
+  `workspace/evidence/analytics-001/ui_*.png`, `ui_smoke.json` (git-ignored).
+- Bugs reais encontrados no smoke e corrigidos:
+  1. `GET /api/runs/{id}/artifacts/{name}` só servia nomes de `RunInfo.artifacts` (preenchido no fim da run) →
+     abas que buscam artefatos ao vivo recebiam 404 (latente também no fluxo DS). Agora serve também nomes
+     anunciados por eventos `artifact_created` da própria run (dados do servidor; sem path do cliente).
+     Teste: `tests/test_api.py::test_get_artifact_serves_announced_artifact_while_run_is_live`.
+  2. Decisão D1: pergunta sem métrica (`Compare outubro e novembro de 2026`) era rotulada "métrica não
+     suportada"; agora `clarification_needed` (ANALYTICS-001: "sem métrica… pedir esclarecimento"). Exemplo do
+     FEATURE_MAP ajustado para `Compare a receita de outubro e novembro de 2026`. **Pede confirmação humana.**
+- V10: DS clean APPROVED, leaky REJECTED, demo completed sem veredito (API); após reiniciar a API, reabrir pelo
+  navegador run analytics (grafo SQL), DS clean/leaky/demo e run pré-sprint (22/09) → grafo correto por modo,
+  aba Analytics "Not available" para runs não-analytics. Evidência `v10_*.png`, `v10_replay.json`.
+- Banco indisponível (container parado e reiniciado, sem remover volume): run `error` com
+  `AnalyticsDbError: unavailable: analytics database is unreachable`, catálogo "Database unavailable", sem números.
+  Evidência `ui_db_unavailable.png/json`.
 
 ## Registro a atualizar pelo agente
 

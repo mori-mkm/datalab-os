@@ -26,27 +26,27 @@ EXAMPLES = [
 MONTHS = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
           "novembro", "dezembro"]
 
-# ponytail: keyword rules, not NLP. Anything they miss falls to "unsupported"/"clarification", never to a query
-# outside the two fixed templates; extend the word lists when a real question is misread.
+# Closed vocabulary: a question is parsed only if EVERY token is known; anything else is refused, never
+# guessed. Forbidden checks run first so they keep their specific reasons.
+# ponytail: a word list, not NLP. Legit phrasings outside it are refused (safe); extend _VOCAB when one is.
 _SQL = re.compile(
     r";|--|/\*|\b(select|insert|update|delete|drop|alter|create|truncate|grant|revoke|union|join|where|from"
     r"|sales|crm|analytics_sp|information_schema|pg_\w+|apagar|apague|deletar|excluir|exclua|remover|remova"
     r"|alterar|altere|inserir|insira|atualizar|atualize|modificar|modifique|zerar|zere)\b"
 )
-_SENSITIVE = re.compile(r"\b(cpf|cnpj|rg|tax_?id|tax id|documentos?|senhas?|password|e-?mail|telefones?)\b")
-_OTHER_REGION = re.compile(
-    r"\b(rj|rio|mg|minas|rs|pr|sc|ba|bahia|df|brasilia|parana|pernambuco|nordeste|norte|sul|sudeste|nacional"
-    r"|brasil|todas as regioes|outras? regi(ao|oes)|por regiao|cada regiao)\b"
-)
-_OTHER_METRIC = re.compile(
-    r"\b(lucro|margem|ticket|custos?|media|medio|mediana|estoque|clientes?|previsao|projecao|descontos?"
-    r"|impostos?|quantidade|devolucao|devolucoes|cancelad[oa]s?)\b"
-)
-_REVENUE = re.compile(r"\b(receita|faturamento|faturou|vendas|vendeu)\b")
-_PRODUCT = re.compile(r"\b(produtos?|ranking)\b")
-_COMPARE = re.compile(r"\b(compar\w*|versus|vs|contra|diferenca|variacao)\b")
-_MONTH = re.compile(r"\b(" + "|".join(MONTHS) + r")\b")
-_YEAR = re.compile(r"\b(19\d\d|20\d\d)\b")
+_SENSITIVE = {"cpf", "cnpj", "rg", "taxid", "tax_id", "documento", "documentos", "senha", "senhas", "password",
+              "email", "telefone", "telefones"}
+_OTHER_REGION = {"rj", "rio", "mg", "minas", "rs", "pr", "sc", "ba", "bahia", "df", "brasilia", "parana",
+                 "pernambuco", "nordeste", "norte", "sul", "sudeste", "nacional", "brasil", "regioes"}
+_REVENUE = {"receita", "faturamento", "faturou", "vendas", "vendeu"}
+_PRODUCT = {"produto", "produtos", "ranking"}
+_COMPARE = {"compare", "comparar", "compara", "comparacao", "comparativo", "versus", "vs"}
+_RANGE = {"a", "ao", "ate"}  # right after the first month (and its year) = a period range, not a comparison
+_FUNCTION = {"qual", "quais", "foi", "foram", "e", "a", "o", "os", "as", "ao", "de", "do", "da", "dos", "das",
+             "em", "no", "na", "nos", "nas", "com", "entre", "por", "pelo", "pela", "para", "me", "mostre",
+             "mostra", "diga", "informe", "total", "mes", "sp", "sao", "paulo", "regiao", "teve", "maior", "mais"}
+_VOCAB = _FUNCTION | _REVENUE | _PRODUCT | _COMPARE | set(MONTHS)
+_YEAR = re.compile(r"(19|20)\d\d")
 _CAUSAL = re.compile(r"\b(porque|por que|por causa|devido|causou|causa|causad[oa]s?|gerou|resultou|motivo"
                      r"|em razao|impulsionad\w*|explica\w*|graças|gracas)\b")
 
@@ -55,8 +55,11 @@ _REFUSAL = {
     "sensitive_field": "Campos sensíveis (CPF, documentos, contatos) não estão disponíveis neste perfil.",
     "out_of_scope_region": "Este perfil consulta apenas a região SP.",
     "unsupported_metric": "Só há suporte à métrica receita (soma dos pedidos concluídos).",
+    "unrecognized_terms": "A pergunta tem termos que não reconheço. Use apenas receita, mês com ano, "
+                          "ranking de produtos ou comparação entre dois meses.",
     "unsupported_shape": "Perguntas suportadas: receita de um mês, ranking de produtos em um mês ou comparação "
                          "entre dois meses.",
+    "missing_metric": "Informe a métrica da pergunta. Disponível: receita.",
     "missing_month": "Informe o mês e o ano com quatro dígitos.",
     "missing_year": "Informe o ano com quatro dígitos.",
     "ambiguous_year": "Escreva um único ano para todos os meses ou um ano para cada mês.",
@@ -72,7 +75,15 @@ TRUNCATED_NOTE = "Resultado truncado no limite de linhas: os totais podem estar 
 
 
 def _norm(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+    """Lowercase, no accents, no zero-width/format characters."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower())
+                   if not unicodedata.combining(c) and unicodedata.category(c) != "Cf")
+
+
+def _squash(tokens: list[str], single_letters_only: bool) -> set[str]:
+    """Tokens plus adjacent pairs glued back together, so "R.J." / "R J" / "tax-id" are still caught."""
+    pairs = {a + b for a, b in zip(tokens, tokens[1:]) if not single_letters_only or len(a) == len(b) == 1}
+    return set(tokens) | pairs
 
 
 # ---------- intent ----------
@@ -83,16 +94,20 @@ def parse_question(question: str) -> dict[str, Any]:
                 "reason": reason}
 
     text = _norm(question)
+    tokens = re.findall(r"[a-z0-9_]+", text)  # punctuation and spaces are separators
     if _SQL.search(text):
         return out("forbidden", reason="sql_or_write")
-    if _SENSITIVE.search(text):
+    if _squash(tokens, single_letters_only=False) & _SENSITIVE:
         return out("forbidden", reason="sensitive_field")
-    if _OTHER_REGION.search(text):
+    if _squash(tokens, single_letters_only=True) & _OTHER_REGION:
         return out("forbidden", reason="out_of_scope_region")
-    if _OTHER_METRIC.search(text) or not _REVENUE.search(text):
-        return out("unsupported", reason="unsupported_metric")
-    months = [MONTHS.index(m) + 1 for m in _MONTH.findall(text)]
-    years = [int(y) for y in _YEAR.findall(text)]
+    if any(t not in _VOCAB and not _YEAR.fullmatch(t) for t in tokens):
+        return out("unsupported", reason="unrecognized_terms")
+    if not _REVENUE & set(tokens):  # no metric named: ask, never assume one
+        return out("clarification_needed", reason="missing_metric")
+    month_at = [i for i, t in enumerate(tokens) if t in MONTHS]
+    months = [MONTHS.index(tokens[i]) + 1 for i in month_at]
+    years = [int(t) for t in tokens if _YEAR.fullmatch(t)]
     if not months:
         return out("clarification_needed", reason="missing_month")
     if not years:
@@ -104,16 +119,20 @@ def parse_question(question: str) -> dict[str, Any]:
     elif len(years) != len(months):
         return out("clarification_needed", reason="ambiguous_year")
     periods = [f"{y:04d}-{m:02d}" for m, y in zip(months, years)]
+    compare = bool(_COMPARE & set(tokens))
     if len(periods) == 2:
+        between = tokens[month_at[0] + 1:month_at[1]]
+        while between and (between[0] == "de" or _YEAR.fullmatch(between[0])):  # "de 2026 a", "2026 a"
+            between = between[1:]
+        if between[:1] and between[0] in _RANGE or not compare or _PRODUCT & set(tokens):
+            return out("unsupported", reason="unsupported_shape")  # range, sum or per-product comparison
         if periods[0] == periods[1]:
             return out("clarification_needed", reason="same_month_twice")
-        if _PRODUCT.search(text):
-            return out("unsupported", reason="unsupported_shape")
         earlier, later = sorted(periods)
         return out("supported", "revenue_comparison", {"earlier": earlier, "later": later})
-    if _COMPARE.search(text):
+    if compare:
         return out("clarification_needed", reason="comparison_needs_two_months")
-    intent = "revenue_by_product" if _PRODUCT.search(text) else "monthly_revenue"
+    intent = "revenue_by_product" if _PRODUCT & set(tokens) else "monthly_revenue"
     return out("supported", intent, {"month": periods[0]})
 
 
@@ -327,7 +346,8 @@ def _arithmetic_ok(intent: dict, facts: dict, answer: dict) -> bool:
           and all(month_ok(r, *m) for r, m in zip(table["rows"], months))
           and points([(m, rev) for m, rev, _ in months]))
     if intent["intent"] == "revenue_comparison":
-        ok = ok and _dec(fig["delta"]) == facts["delta"] and _dec(fig["pct"]) == facts["pct"] and             fig["pct_unavailable_reason"] == ("zero_denominator" if facts["zero_den"] else None)
+        ok = (ok and _dec(fig["delta"]) == facts["delta"] and _dec(fig["pct"]) == facts["pct"]
+              and fig["pct_unavailable_reason"] == ("zero_denominator" if facts["zero_den"] else None))
     return ok
 
 
@@ -366,7 +386,8 @@ def review(intent: dict, query: dict, answer: dict) -> dict[str, Any]:
         return _norm(f"{a['message']} {a['narrative']}")
 
     checks = [
-        ("intent_template", lambda: intent["outcome"] == "supported" and answer["intent"] == intent["intent"]
+        ("intent_template", lambda: parse_question(intent["question"]) == intent and intent["outcome"] == "supported"
+         and answer["intent"] == intent["intent"]
          and answer["params"] == intent["params"]
          and [(q["purpose"], q["month"], q["template_id"]) for q in query["queries"]] == plan(intent),
          "queries match the plan of the parsed intent"),
