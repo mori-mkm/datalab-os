@@ -75,6 +75,19 @@ $env:DATALAB_SMOKE_UI = "http://127.0.0.1:3010"; $env:DATALAB_SMOKE_API = "http:
 Saída: `workspace/evidence/analytics-002/ui_*.png` e `ui_smoke.json`. O smoke compara cada valor de tabela e de
 gráfico com o artefato da API, na forma exibida (`300.00` → `R$ 300,00`, `2026-10` → `outubro de 2026`).
 
+### 1.3 Smokes v0.5 e testes Unity Catalog (ANALYTICS-003/004)
+
+```powershell
+$env:DATALAB_SMOKE_UI = "http://127.0.0.1:3030"; $env:DATALAB_SMOKE_API = "http://127.0.0.1:8030"
+.\.venv\Scripts\python.exe scripts\semantic_ui_smoke.py     # 23 casos, inclui download CSV real; exit 0
+.\.venv\Scripts\python.exe scriptsnalytics_ui_smoke.py     # v0.4: agora escolhe pg_fixture explicitamente
+python infra/unity-catalog/uc_admin.py tokens                   # se o UC responder 401 (tokens de 8 h); valores não impressos
+.\.venv\Scripts\python.exe -m pytest -q -m uc_live            # testes contra o UC real (pulam sem DATALAB_UC_*)
+```
+
+Resultados de 05/12/2026: pytest com todos os serviços 775 passed (exit 0); vitest 167; lint/tsc/build exit 0;
+smokes 23/23 e 10/10.
+
 ## 2. Oracle de aceitação: fixture fixa
 
 A fixture abaixo é propositalmente pequena e exclusivamente sintética, separada de qualquer seed volumoso opcional. Uma linha equivale a um pedido; receita = soma do valor líquido dos pedidos concluídos no período, em BRL. Datas de início inclusivas e fim exclusivas; não contar cancelados. A fixture pode usar IDs arbitrários, mas não alterar valores esperados sem aprovação humana.

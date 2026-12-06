@@ -1073,6 +1073,14 @@ ul.plain {
 .chart__bar {
   fill: var(--accent);
 }
+.chart__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.chart__dot {
+  fill: var(--accent);
+}
 .chart__bar--neg {
   fill: var(--rejected);
 }

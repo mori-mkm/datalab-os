@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRun, getArtifact, getDatasetPreview, getGraph, listRuns } from "./api";
+import { createRun, getArtifact, getCatalog, getDatasetPreview, getGraph, getPreview, getSources, listRuns } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -62,5 +62,30 @@ describe("createRun", () => {
     await createRun("real", "problem.example");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ mode: "analytics", question: "q?" });
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ mode: "real", config: "problem.example" });
+  });
+});
+
+describe("analytics sources (v0.5)", () => {
+  it("createRun sends source only when given; v0.4 body otherwise unchanged", async () => {
+    const fetchMock = stub({ ok: true, json: async () => ({}) });
+    await createRun("analytics", undefined, "q?", "pg_commerce");
+    await createRun("analytics", undefined, "q?");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ mode: "analytics", question: "q?", source: "pg_commerce" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ mode: "analytics", question: "q?" });
+  });
+
+  it("sources, catalog and preview carry ?source= only when given", async () => {
+    const fetchMock = stub({ ok: true, json: async () => ({}) });
+    await getSources();
+    await getCatalog();
+    await getCatalog("pg_commerce");
+    await getPreview("a.b", "pg_commerce");
+    await getPreview("a.b");
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls[0]).toMatch(/\/api\/analytics\/sources$/);
+    expect(urls[1]).toMatch(/\/api\/analytics\/catalog$/);
+    expect(urls[2]).toMatch(/\/api\/analytics\/catalog\?source=pg_commerce$/);
+    expect(urls[3]).toMatch(/\/api\/analytics\/preview\/a\.b\?source=pg_commerce$/);
+    expect(urls[4]).toMatch(/\/api\/analytics\/preview\/a\.b$/);
   });
 });

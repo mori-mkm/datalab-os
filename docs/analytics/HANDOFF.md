@@ -1,3 +1,46 @@
+# Handoff — ANALYTICS-003 (v0.5) e ANALYTICS-004 (v0.6) — atual; ANALYTICS-002/001 (histórico) abaixo
+
+Branch `feat/semantic-analytics-unity-catalog` @ `8ff2fd1` (limpa no início, 04/12/2026) + diff não commitado.
+Baseline: pytest com DSNs 278 passed (exit 0); vitest 141 passed; lint 0. README.md **não** é alterado nesta rodada.
+
+| Campo | v0.5 — ANALYTICS-003 | v0.6 — ANALYTICS-004 |
+| --- | --- | --- |
+| Contrato | `tasks/ANALYTICS-003.md` (architect) + `docs/analytics/SEMANTICS.md` (ds-methodologist; D1–D3 decididos pelo lead) | `tasks/ANALYTICS-004.md` (pesquisa, piloto, desvio, Gate B fixo); contrato de integração em `.claude/handoffs/analytics-004-contract.md` |
+| Estado | IN_PROGRESS: implementado; smoke no browser feito; avaliação independente em andamento | IN_PROGRESS: infra + identidade + decisões UC comprovadas ao vivo; engine em implementação (fase 1: arquivos novos) |
+| Serviços (desta sessão) | API :8030 e UI :3030 (build apontando :8030); Ollama app iniciado por `ollama list` nesta sessão (não estava rodando) | compose `infra/unity-catalog` (projeto `datalab-uc`, UC 127.0.0.1:18080, volume `datalab_uc_metastore`) |
+
+**Próxima ação:** concluir avaliação v0.5 → corrigir findings → reviewer → Gate A; depois fase 2 (fiação UC) + frontend v0.6 → evaluator → reviewer → Gate B.
+
+### Retomada 05/12/2026 (nova sessão; estado conferido, não presumido)
+- Git: mesmo branch, `8ff2fd1` + diff (61 arquivos). Docker estava parado: iniciado; `analytics-db` e `datalab-uc` healthy (loopback).
+- Baseline: vitest 166 passed, lint 0, tsc 0. pytest com todos os serviços: 1ª execução 736 passed / 12 failed — **todas
+  UC live**, duas causas de ambiente: (1) tokens UC expirados (8 h) → novo `uc_admin.py tokens` (só re-emite tokens,
+  sem tocar catálogo/snapshot; valores não impressos); (2) Windows Application Control passou a bloquear a DLL da
+  extensão `delta` do DuckDB (carregava em 04/12) → `uc_engine.delta_files()`: delta-rs (`deltalake`) resolve os
+  arquivos ativos do log e DuckDB lê com `read_parquet` nativo; falha fechada em reader features, partições ou arquivo
+  fora da localização autorizada pelo UC (2 testes novos). Proteção do Windows não desabilitada.
+- Após correções: UC tests 32 passed (live); suíte completa **750 passed, 0 skipped, exit 0**.
+- O veredito do evaluator v0.5 de 04/12 se perdeu com a sessão (evidências preservadas): **re-execução** em andamento,
+  com saída obrigatória `workspace/evidence/analytics-003/evaluator/VERDICT.md` (handoff `analytics-003-evaluator-rerun.md`).
+- Fase 2 v0.6 = só backend (frontend v0.6 já implementado com testes): handoff `.claude/handoffs/analytics-004-backend-phase2.md`;
+  começa após o veredito v0.5 (mesmos arquivos).
+- Serviços desta sessão: API :8030 e UI :3030 (pids em scratchpad `my_pids.txt`).
+
+### v0.5 — fatos verificados
+- Base `datalab_commerce[_test]` (mesmo container, roles próprios, views `analytics_commerce.*` com regiões SP/MG/PR/RS; RJ/BA negadas; `tax_id` excluído). Gerador `commerce_data.py` (SEED 20250101).
+- **Literais fixados (aguardam aprovação do Matheus, SEMANTICS §4(b)):** orders=15547, order_items=26863, products=40, customers=800; fingerprint `e3860cb44dfd43d42bc17a6d52fd6202d11d077fec2149856cd57e7ebb83ba5d`; escopo autorizado 2025-01 receita 756259.74 / 314 pedidos / 158 clientes; 2026-11 1570594.54 / 768 / 300; top-3 categorias 2026-11: Eletrônicos 789769.60, Casa 305178.17, Esportes 191989.19.
+- As 9 perguntas de exemplo do prompt: todas `answered` + APPROVED via API real (`workspace/evidence/analytics-003/api_prompt_examples.json`); RJ → forbidden; "quantas vendas" e "mês passado" → esclarecimento; "por que…" → recusada (`causal_question`).
+- Correção do flaky `test_restart_reconstructs_*`: retry curto em `PermissionError` (violação de compartilhamento do Windows) em `run_store.py` (`os.replace` e leitura de `run.json`) + helper do teste lê via `RunStore` (sem mudar asserções). 0/40 falhas após; antes ~1/15 (falhou 1× nesta sessão sem DSNs).
+- Testes (lead): pytest com DSNs 603 passed exit 0 (1ª execução: 1 falha intermitente, provavelmente o flaky); sem DSNs 532/70 + 1 flaky. Após correções do parser (agente): com DSNs 689 passed, sem 619/70. vitest 159 passed, lint 0, build 0.
+
+### v0.6 — fatos verificados (detalhes em `tasks/ANALYTICS-004.md`)
+- UC OSS v0.7.0, autorização habilitada, metastore PostgreSQL dedicado, emissor OIDC local (busybox, só discovery+JWKS), `uc_admin.py init|provision` (admin). Sem token → 401.
+- Decisões reais do UC observadas: tabela restrita 403; READ_WRITE 403; principal sem grants 403; create/delete/grant/schema pelo runtime 403.
+- Bloqueios do ambiente (não contornados): Windows Application Control bloqueia a DLL do `cryptography` (substituído por `openssl` CLI) e do `httpfs` do DuckDB (extensão `unity_catalog` inutilizável) → engine = DuckDB `delta_scan` sobre a localização autorizada pelo UC. **Corrigido em 05/12:** `httpfs`/`unity_catalog` carregam; quem está bloqueado é a extensão `delta` → engine final = delta-rs resolve os arquivos + DuckDB `read_parquet` (ver ANALYTICS-004 §Correction).
+- Limitação conhecida: storage `file://` não é protegido pelo UC (qualquer processo local lê os Delta) → teto provável **PARTIAL**.
+
+---
+
 # Handoff — ANALYTICS-002 (atual) e ANALYTICS-001 (histórico)
 
 ## ANALYTICS-002 — Analytics Workspace & Product Experience
@@ -153,3 +196,46 @@ Credenciais locais aleatórias, git-ignored: `.env` (somente DSNs do papel runti
 4. Continuar pela primeira etapa não comprovada. Não reescrever trabalho funcional sem motivo concreto.
 5. Se o limite de sessão se aproximar, preservar estado local, atualizar este arquivo e parar com próximo passo claro. Não fazer commit/checkpoint Git automaticamente.
 6. `READY_FOR_REVIEW` não é `DONE`; manter aceite humano separado.
+- Evaluator v0.5 (re-run 05/12): **FAIL**, 1 HIGH (H1: compare merged per-side filters on different dimensions, and the review
+  approved it) + L1–L4. `workspace/evidence/analytics-003/evaluator/VERDICT.md`. H1 confirmed by the lead and fixed: `intent._rules` →
+  `clarification_needed/compare_side_filters` unless all filters sit before the 1st period or after the 2nd; 6 `test_h1_*`
+  tests; the evaluator repro passes. pytest all services **756 passed, exit 0**; API :8030 restarted; live check OK.
+- Browser smokes (:3030/:8030): `semantic_ui_smoke.py` 23/23 PASS (incl. real CSV download + formula guard);
+  `analytics_ui_smoke.py` 10/10 PASS after the smoke selects `pg_fixture` explicitly (v0.5 default = pg_commerce; assertions
+  unchanged).
+- Next: v0.5 reviewer (in progress) → Gate A state; then v0.6 phase 2 (`analytics-004-backend-phase2.md`).
+- **v0.5 = READY_FOR_REVIEW (05/12).** Reviewer: APPROVE_WITH_NOTES. MINOR (`semantic_review._rederived` did not check filter sides)
+  + NOTE (a filter between a month and its year) were fixed with tests, and SEMANTICS §5 gained a `compare_side_filters` row.
+  pytest all services 759 passed (exit 0); with no exported env vars 689 passed / 70 skipped (exit 0). Gate A details in
+  `tasks/ANALYTICS-003.md`. Pending for Matheus: approval of the §4(b) oracle literals, then acceptance.
+- v0.6 phase 2 (backend UC wiring) delegated to langgraph-engineer (`analytics-004-backend-phase2.md`). Next: integrate →
+  restart :8030 + rebuild :3030 → evaluator Gate B → reviewer → set the ANALYTICS-004 state (expected PARTIAL because of B09).
+- v0.6 phase 2 done (langgraph-engineer): config C1, computed source status C2, UC routing in intent/review/graph C4,
+  UC catalog API C5, C6 events, deps + `uc_live` marker. pytest all services 765 passed (exit 0); no env 695 / 70 skipped.
+  Lead integration: :8030 restarted, :3030 rebuilt (exit 0). Live UC run "receita de novembro de 2026" → APPROVED,
+  1570594.54 (= oracle), current_user datalab-runtime@datalab.local, per-table decisions; UC governance rows real
+  (storage_enforcement=not_enforced). After phase 2: semantic smoke 23/23, v0.4 smoke 10/10, npm test 166, lint 0.
+- Gate B evaluator in progress (`.claude/handoffs/analytics-004-evaluator.md` → `workspace/evidence/analytics-004/evaluator/VERDICT.md`).
+  UC tokens minted ~16:17 on 05/12 (8 h); re-mint with `python infra/unity-catalog/uc_admin.py tokens` if 401.
+- Gate B evaluator (05/12): **PARTIAL**, with 2 HIGH, 2 MEDIUM and 4 LOW (`workspace/evidence/analytics-004/evaluator/VERDICT.md`). Lead confirmed and fixed:
+  - H1: UC answers claimed the PG profile → `ANSWERED_UC` + `scope_uc` (snapshot NOT synchronized); the review requires them.
+  - H2: the UC admin token / IdP key are readable by the API's OS user → disclosed in a governance row
+    `admin_credential_isolation`=not_enforced (mitigation = disclosure only).
+  - M1: the review checks per-table decisions and the snapshot.
+  - M2: disclosed with a `snapshot` row (observed), fingerprints not recomputed.
+  - L1: denial rows are verified only on the exact expected code.
+  - L2: docs corrected.
+  - L3: null-safe sha.
+  - L4: partially fixed (UC-unavailable copy). Not fixed: sidebar source label, Explorer subtitle, SQL shown before DuckDB translation.
+  - Results: pytest 775 passed (exit 0); vitest 167, lint 0, tsc 0, build 0; :8030/:3030 restarted; live UC top-5 APPROVED with the UC texts.
+- Next: v0.6 reviewer (in progress) → set the ANALYTICS-004 state → final report for both versions.
+- v0.6 reviewer (05/12, resumed after a usage limit): **APPROVE_WITH_NOTES**, agrees PARTIAL. Fixed:
+  - Fail-closed principal check (`unsafe_role`): the no-access live test now asserts it, plus UC's own 403.
+  - Two-sided source wording guard in the review.
+  - `snapshot` row changed to `configured`.
+
+  pytest 777 passed, exit 0. A live UC series came back APPROVED, and the semantic smoke passed.
+- **States: ANALYTICS-003 = READY_FOR_REVIEW; ANALYTICS-004 = PARTIAL** (B03 deviation, B09 disclosed gaps). README unchanged.
+- Next action (Matheus): validate with the scripts in the final report, approve the §4(b) literals, commit (v0.5 and v0.6
+  can be separate commits). Next technical step: object storage with UC-vended credentials (MinIO/S3) to close B09
+  storage; a separate OS user or secret store for the admin credentials; the L4 copy.

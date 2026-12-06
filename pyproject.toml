@@ -17,10 +17,12 @@ dependencies = [
     "scikit-learn>=1.4",
     "httpx>=0.27",
     "psycopg[binary]>=3.2",
+    "duckdb>=2.0,<3",
+    "deltalake>=1.0,<2",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pyarrow>=14"]  # pyarrow: writes the Delta fixtures in tests/test_uc_engine.py
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -29,4 +31,8 @@ where = ["src"]
 testpaths = ["tests"]
 # short tracebacks: long ones print function arguments, which would include DSNs on a DB test failure
 addopts = "--tb=short"
-markers = ["analytics_db: needs the local analytics Postgres (skips unless DATALAB_ANALYTICS_TEST_DSN is set)"]
+markers = [
+    "analytics_db: needs the local analytics Postgres (skips unless DATALAB_ANALYTICS_TEST_DSN is set)",
+    "commerce_db: needs the local commerce Postgres (skips unless DATALAB_COMMERCE_TEST_DSN is set)",
+    "uc_live: needs the live local Unity Catalog (skips unless DATALAB_UC_ENDPOINT and DATALAB_UC_TOKEN are set)",
+]

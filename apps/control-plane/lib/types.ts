@@ -81,6 +81,8 @@ export interface RunInfo {
   question?: string | null;
   /** analytics_answer.outcome at the end of an analytics run; null/absent for other modes, errors and older runs. */
   analytics_outcome?: string | null;
+  /** Analytics source of the run (contract analytics-003 §8); null/absent on older runs = pg_fixture. */
+  source?: string | null;
 }
 
 export interface Health {
@@ -97,19 +99,53 @@ export interface AnalyticsProfile {
   resources: string[];
 }
 
+// Contract analytics-003 §8: GET /api/analytics/sources. Never carries DSN/host/role/password.
+export interface AnalyticsSource {
+  id: string;
+  label: string;
+  status: "available" | "reserved";
+  engine: string;
+  configured: boolean;
+}
+
+export type Unit = "BRL" | "count" | "pct";
+
+/** Commerce semantic layer as served by the catalog (contract analytics-003 §3, §8). */
+export interface SemanticCatalog {
+  metrics: Record<string, { label: string; definition: string; unit: Unit; ops: string[]; dims: string[] }>;
+  dimensions: Record<string, { label: string; kind: "time" | "category"; key?: string }>;
+  filters: Record<string, string[]>;
+  /** Shape not rendered: the per-metric `ops`/`dims` already state what is allowed. */
+  allowed?: unknown;
+  coverage: [string, string];
+  ranking: { default: number; max: number };
+}
+
 export interface AnalyticsCatalog {
   available: boolean;
   error: string | null;
+  /** Absent on the pg_fixture catalog (byte-identical to v0.4). */
+  source?: string;
   profile: AnalyticsProfile;
   // `preview`, `sources`, `observed` and `enforcement` are optional: absent on older servers.
-  resources: { name: string; columns: { name: string; type: string }[]; preview?: boolean }[];
-  metric: { id: string; label: string; definition: string; period: string; currency: string; sources?: string[] };
-  examples: string[];
+  resources: { name: string; comment?: string | null; columns: { name: string; type: string }[]; preview?: boolean }[];
+  // v0.4 (pg_fixture) only; the commerce catalog serves `semantic` + `suggested` instead.
+  metric?: { id: string; label: string; definition: string; period: string; currency: string; sources?: string[] };
+  examples?: string[];
+  semantic?: SemanticCatalog;
+  /** Suggested questions keyed by operation (total, by_dimension, timeseries, compare, share). */
+  suggested?: Record<string, string[]>;
   /** Read in the same restricted session as discovery; null when the DB is unavailable. */
-  observed?: { current_user: string; read_only: boolean; statement_timeout: string } | null;
+  observed?: { current_user: string; read_only?: boolean; statement_timeout?: string } | null;
   /** Live checks from pg_roles / has_table_privilege; [] when unavailable. */
   enforcement?: { id: string; passed: boolean; detail: string }[];
+  /** uc_commerce only (contract analytics-004 C5): what UC lists to the runtime principal. */
+  discovered?: { catalogs: { name: string; comment: string | null }[]; schemas: { full_name: string; comment: string | null }[] };
+  /** uc_commerce only: fixed rows, each with the status the backend determined. */
+  governance?: { id: string; label: string; status: GovernanceStatus; detail: string }[];
 }
+
+export type GovernanceStatus = "configured" | "observed" | "verified" | "not_verified" | "not_enforced" | "unavailable";
 
 export interface AnalyticsPreview {
   resource: string;
@@ -170,4 +206,71 @@ export interface AnalyticsReview {
   verdict: "APPROVED" | "REJECTED";
   checks: { id: string; passed: boolean; detail: string }[];
   scope_note: string;
+}
+
+// ---------- v0.5 semantic analytics (contract analytics-003 §4, §7, §8). Runs with source pg_commerce. ----------
+
+export type Operation = "total" | "by_dimension" | "timeseries" | "compare" | "share";
+export interface Period { start: string; end: string }
+
+export interface IntentV2 {
+  version: "intent-v2";
+  source: string;
+  question: string;
+  parser: string;
+  llm: "off" | "unavailable" | "not_needed" | "used" | "rejected";
+  outcome: "supported" | "clarification_needed" | "unsupported" | "forbidden";
+  reason: string | null;
+  clarification: { field: string; options: string[] } | null;
+  metric: string | null;
+  operation: Operation | null;
+  dimension: string | null;
+  period: Period | null;
+  comparison: { earlier: Period; later: Period } | null;
+  grain: "month" | null;
+  filters: { dimension: string; values: string[] }[];
+  order: "desc" | "asc" | null;
+  limit: number | null;
+}
+
+export interface QueryRecordV2 {
+  purpose: string; // "answer" | "total" (query); the verification artifact uses its own purposes
+  sql: string;
+  params: Record<string, unknown>;
+  sources: string[];
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  truncated: boolean;
+  duration_ms: number;
+  // uc_commerce only (contract analytics-004 C3).
+  engine?: string;
+  uc_tables?: string[];
+  decision?: { table: string; get_table: number; credentials: string; location_ok: boolean }[];
+  snapshot?: { exported_at: string | null; sha256: Record<string, string | null> | null };
+}
+
+/** analytics_query.json and analytics_verification.json (same shape). */
+export interface QueryV2 {
+  source: string;
+  profile: AnalyticsProfile;
+  current_user: string;
+  queries: QueryRecordV2[];
+}
+
+export interface AnswerV2 {
+  version: "answer-v2";
+  source: string;
+  outcome: AnalyticsAnswer["outcome"];
+  message: string;
+  clarification: { field: string; options: string[] } | null;
+  metric: string | null;
+  operation: Operation | null;
+  kpis: { id: string; label: string; value: string | number | null; unit: Unit }[];
+  table: { columns: string[]; rows: Record<string, unknown>[] } | null;
+  chart: { type: "line" | "bar"; x_label: string; y_label: string; points: { label: string; value: string | number | null }[] } | null;
+  claims: { id: string; kind: string; subject: string; value: unknown }[];
+  narrative: string;
+  limitations: string[];
+  truncated: boolean;
 }

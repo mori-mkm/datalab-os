@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { answerKind, buildCsv, csvCell, formatCell, formatMoney, formatMonth, formatPct, headline, kpis, runOutcome } from "./analytics";
+import { answerKind, askableSource, buildCsv, csvCell, formatCell, formatMoney, formatMonth, formatPct, formatUnit, headline, isSemanticRun, kpis, runOutcome } from "./analytics";
+import { analyticsSources, answerV2 } from "./fixtures";
+import type { AnalyticsSource } from "./types";
 
 describe("answerKind: outcome -> state", () => {
   it.each([
@@ -93,5 +95,36 @@ describe("CSV", () => {
   it("exports exactly the table columns and rows", () => {
     expect(buildCsv({ columns: ["code", "revenue"], rows: [{ code: "K1", revenue: "70.00", extra: "no" }, { code: "=K2", revenue: null }] }))
       .toBe("code,revenue\r\nK1,70.00\r\n'=K2,\r\n");
+  });
+});
+
+describe("v0.5 sources and units", () => {
+  const sources = analyticsSources(false) as AnalyticsSource[];
+  it("askableSource only returns an available, configured, known source", () => {
+    expect(askableSource(sources, "pg_fixture")).toBe("pg_fixture");
+    expect(askableSource(sources, "pg_commerce")).toBeNull(); // not configured
+    expect(askableSource(sources, "uc_commerce")).toBeNull(); // reserved
+    expect(askableSource(sources, "nope")).toBeNull();
+    expect(askableSource("error", "pg_fixture")).toBeNull();
+    expect(askableSource(null, "pg_fixture")).toBeNull();
+  });
+
+  it("formatUnit is textual: no rounding; null is 'sem dados', never 0", () => {
+    expect(formatUnit("1234.565", "BRL")).toBe("R$ 1.234,565");
+    expect(formatUnit("12.5", "pct")).toBe("12,5%");
+    expect(formatUnit(7, "count")).toBe("7");
+    expect(formatUnit(null, "BRL")).toBe("sem dados");
+  });
+
+  it("CSV of a v2 table: values as sent, null empty, formula guarded", () => {
+    expect(buildCsv(answerV2().table)).toBe("month,m_money\r\n2040-01,10.00\r\n2040-02,\r\n2040-03,'=7.5\r\n2040-04,30.00\r\n");
+  });
+
+  it("only non-fixture sources (or an answer-v2) use the v0.5 renderer", () => {
+    const base = { run_id: "r", mode: "analytics" as const, project_name: "p", status: "completed" as const };
+    expect(isSemanticRun({ ...base, source: null })).toBe(false);
+    expect(isSemanticRun({ ...base, source: "pg_fixture" })).toBe(false);
+    expect(isSemanticRun({ ...base, source: "pg_commerce" })).toBe(true);
+    expect(isSemanticRun(null, "answer-v2")).toBe(true);
   });
 });

@@ -1,0 +1,52 @@
+# Unity Catalog OSS pilot (ANALYTICS-004). Isolated from infra/analytics-db: own project, network and volume.
+# Generated config/keys live in ./.state (git-ignored); create them with `python infra/unity-catalog/uc_admin.py init`.
+# Only the UC REST API is published, on 127.0.0.1. Metastore and the local token issuer have no host port.
+name: datalab-uc
+
+services:
+  uc-metastore:            # UC's own metadata DB (not the business data source)
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: unitycatalog
+      POSTGRES_USER: uc_metastore
+      POSTGRES_PASSWORD: ${UC_METASTORE_PASSWORD:?run uc_admin.py init first}
+    volumes:
+      - datalab_uc_metastore:/var/lib/postgresql/data
+    networks: [uc-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uc_metastore -d unitycatalog"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  uc-idp:                  # static OIDC discovery + JWKS (public keys only); signing key stays with uc_admin
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    volumes:
+      - ./.state/idp:/www:ro
+    networks: [uc-internal]
+
+  uc-server:
+    image: unitycatalog/unitycatalog:v0.7.0
+    depends_on:
+      uc-metastore: {condition: service_healthy}
+      uc-idp: {condition: service_started}
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./.state/conf:/home/unitycatalog/etc/conf
+    networks: [uc-internal, uc-edge]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/2.1/unity-catalog/catalogs 2>&1 | grep -q 401 || wget -q -O /dev/null http://127.0.0.1:8080/api/2.1/unity-catalog/catalogs"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+networks:
+  uc-internal:
+    internal: true         # no outbound internet for metastore / issuer / server-internal traffic
+  uc-edge: {}              # only to publish the server port on 127.0.0.1
+
+volumes:
+  datalab_uc_metastore:
+    name: datalab_uc_metastore

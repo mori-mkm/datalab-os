@@ -2,22 +2,28 @@
 
     START -> [sql_analyst: intent -> executor -> analyst] -> sql_review -> END
 
-Deterministic, no LLM. Only fixed SQL templates run (analytics_db.executor), as the restricted runtime role.
+Each node branches on `state["source"]`: `pg_fixture` runs the v0.4 rules-v1 path unchanged (fixed templates);
+`pg_commerce` runs the semantic path (intent v2 -> builder SQL -> answer v2 -> verification SQL + review), with
+an optional Ollama parser fallback. `uc_commerce` runs the same semantic path, but each table is authorized by
+Unity Catalog (as the runtime principal) and the SQL runs on DuckDB over the Delta snapshot; no fallback.
+All SQL runs as the source's restricted runtime role.
 Topology is read back from the compiled graph exactly like `organization.py`.
 """
 
 from __future__ import annotations
 
 from functools import cache
-from typing import Any
+from typing import Any, Callable
 
 from langgraph.graph import END, START, StateGraph
 
-from datalab.analytics_db import executor
+from datalab.analytics_db import executor, intent as intent_v2, query_builder, semantic_answer, semantic_review
+from datalab.analytics_db import sources, uc_engine, verification
 from datalab.analytics_db.analysis import build_answer, month_bounds, parse_question, plan, review
 from datalab.graphs.spec import AgentSpec, DepartmentSpec, Unit
 from datalab.graphs.steps import build_department, make_step
 from datalab.graphs.topology import Topology, build_topology
+from datalab.llm import OllamaClient
 from datalab.schemas.event import EventType
 from datalab.services.context import RunContext
 from datalab.state import DataLabState
@@ -28,7 +34,63 @@ def _saved(ctx: RunContext, name: str, obj: Any) -> dict[str, str]:
     return {saved: saved}
 
 
+def _commerce(state: DataLabState) -> bool:
+    return state.get("source", sources.DEFAULT) in intent_v2.SOURCES
+
+
+def _runner(ctx: RunContext, source: str) -> Callable[[list[dict]], dict]:
+    """The source's executor: PostgreSQL as the commerce role (DSN resolved now, fails closed), or DuckDB+Delta
+    with each table authorized by Unity Catalog, one C6 `agent_status` event per decision. Never another source."""
+    if source == "uc_commerce":
+        def decided(uc: dict) -> None:
+            ctx.emit(EventType.agent_status, f"Unity Catalog {uc['decision']}: {uc['resource']}", status="running",
+                     uc=uc)
+        return lambda queries: uc_engine.run_all(ctx.settings, uc_engine.UC_PROFILE, queries, on_decision=decided)
+    dsn = sources.dsn(ctx.settings, source)
+    return lambda queries: executor._run_all(dsn, executor.COMMERCE_PROFILE, queries)
+
+
+def _commerce_intent(ctx: RunContext, state: DataLabState) -> dict:
+    llm = None
+    if ctx.settings.analytics_llm_parser == "auto":
+        llm = OllamaClient(ctx.settings.ollama_url, ctx.settings.analytics_parser_model, timeout=60.0)
+    ctx.status(f"Parsing the question (rules-v2, LLM fallback {ctx.settings.analytics_llm_parser})")
+    intent = intent_v2.parse(state["question"], llm=llm, source=state["source"])
+    return {"analytics_intent": intent, "artifacts": _saved(ctx, "analytics_intent.json", intent),
+            "_tools": ["parse"] + (["ollama"] if intent["llm"] in ("used", "rejected") else [])}
+
+
+def _commerce_executor(ctx: RunContext, state: DataLabState) -> dict:
+    intent = state["analytics_intent"]
+    if intent["outcome"] != "supported":
+        ctx.status(f"No query: the question is {intent['outcome']}")
+        return {}
+    source = state["source"]
+    run = _runner(ctx, source)
+    queries = query_builder.build(intent)
+    for q in queries:
+        if "limit" in q["params"]:
+            q["limit"] = intent["limit"]  # SQL fetches limit + 1 as the truncation probe
+    ctx.status(f"Running {len(queries)} builder queries as {sources.SOURCES[source]['profile']['role']}")
+    query = {"source": source, **run(queries)}
+    return {"analytics_query": query, "artifacts": _saved(ctx, "analytics_query.json", query),
+            "_tools": ["query_builder", "executor"]}
+
+
+def _commerce_review(ctx: RunContext, state: DataLabState) -> dict:
+    intent = state["analytics_intent"]
+    ctx.emit(EventType.review_started, "Reviewing the answer with independent verification SQL", status="running")
+    source = state["source"]
+    checked = {"source": source, **_runner(ctx, source)(verification.queries(intent))}
+    saved = _saved(ctx, "analytics_verification.json", checked)
+    result = semantic_review.review(intent, state["analytics_query"], state["analytics_answer"], checked)
+    update = _verdict(ctx, result, ["verification", "review"])
+    return {**update, "artifacts": {**saved, **update["artifacts"]}}
+
+
 def run_intent(ctx: RunContext, state: DataLabState) -> dict:
+    if _commerce(state):
+        return _commerce_intent(ctx, state)
     ctx.status("Parsing the question (rules-v1, no LLM)")
     intent = parse_question(state["question"])
     return {"analytics_intent": intent, "artifacts": _saved(ctx, "analytics_intent.json", intent),
@@ -36,6 +98,8 @@ def run_intent(ctx: RunContext, state: DataLabState) -> dict:
 
 
 def run_executor(ctx: RunContext, state: DataLabState) -> dict:
+    if _commerce(state):
+        return _commerce_executor(ctx, state)
     intent = state["analytics_intent"]
     if intent["outcome"] != "supported":
         ctx.status(f"No query: the question is {intent['outcome']}")
@@ -58,7 +122,8 @@ def run_executor(ctx: RunContext, state: DataLabState) -> dict:
 
 def run_analyst(ctx: RunContext, state: DataLabState) -> dict:
     ctx.status("Computing figures and claims from the query rows")
-    answer = build_answer(state["analytics_intent"], state.get("analytics_query") or None)
+    build = semantic_answer.build_answer if _commerce(state) else build_answer
+    answer = build(state["analytics_intent"], state.get("analytics_query") or None)
     return {"analytics_answer": answer, "artifacts": _saved(ctx, "analytics_answer.json", answer)}
 
 
@@ -67,8 +132,13 @@ def run_review(ctx: RunContext, state: DataLabState) -> dict:
     if not query:
         ctx.status("Nothing to review: no query ran for this question")
         return {"status": "completed"}
+    if _commerce(state):
+        return _commerce_review(ctx, state)
     ctx.emit(EventType.review_started, "Reviewing the answer against the executed queries", status="running")
-    result = review(state["analytics_intent"], query, state["analytics_answer"])
+    return _verdict(ctx, review(state["analytics_intent"], query, state["analytics_answer"]), ["review"])
+
+
+def _verdict(ctx: RunContext, result: dict, tools: list[str]) -> dict:
     failed = [c["id"] for c in result["checks"] if not c["passed"]]
     rejected = result["verdict"] == "REJECTED"
     ctx.emit(
@@ -79,7 +149,7 @@ def run_review(ctx: RunContext, state: DataLabState) -> dict:
     )
     status = "rejected" if rejected else "completed"
     return {"review": result, "status": status, "artifacts": _saved(ctx, "analytics_review.json", result),
-            "_node_status": status, "_tools": ["review"]}
+            "_node_status": status, "_tools": tools}
 
 
 SQL_ANALYST = DepartmentSpec(

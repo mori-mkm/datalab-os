@@ -3,12 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ControlPlane from "./page";
 import * as api from "@/lib/api";
-import { analyticsCatalog, meta } from "@/lib/fixtures";
+import { analyticsCatalog, analyticsSources, commerceCatalog, meta } from "@/lib/fixtures";
 import type { RunInfo } from "@/lib/types";
 
 vi.mock("@/lib/api", () => ({
   API_URL: "http://test", getGraph: vi.fn(), getHealth: vi.fn(), listRuns: vi.fn(),
-  getRun: vi.fn(), createRun: vi.fn(), getCatalog: vi.fn(), getArtifact: vi.fn(), streamUrl: (id: string) => `/api/runs/${id}/stream`,
+  getRun: vi.fn(), createRun: vi.fn(), getCatalog: vi.fn(), getSources: vi.fn(), getArtifact: vi.fn(), streamUrl: (id: string) => `/api/runs/${id}/stream`,
 }));
 vi.mock("@/components/graph/ExecutionGraph", () => ({ ExecutionGraph: () => <div>Execution graph</div> }));
 vi.mock("@/components/ActivityFeed", () => ({ ActivityFeed: () => null }));
@@ -44,7 +44,8 @@ beforeEach(() => {
   vi.mocked(api.listRuns).mockResolvedValue([a, b]);
   vi.mocked(api.getRun).mockImplementation(async (id) => id === a.run_id ? a : b);
   vi.mocked(api.createRun).mockResolvedValue(a);
-  vi.mocked(api.getCatalog).mockResolvedValue(analyticsCatalog() as never);
+  vi.mocked(api.getCatalog).mockImplementation(async (source) => (source === "pg_commerce" ? commerceCatalog() : analyticsCatalog()) as never);
+  vi.mocked(api.getSources).mockResolvedValue(analyticsSources() as never);
   vi.mocked(api.getArtifact).mockRejectedValue(new Error("none"));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -225,11 +226,27 @@ describe("views and deep links", () => {
     window.history.replaceState(null, "", "/");
     vi.mocked(api.createRun).mockResolvedValue(q);
     render(<ControlPlane />);
-    fireEvent.click(await screen.findByText("example one"));
-    await waitFor(() => expect(api.createRun).toHaveBeenCalledWith("analytics", undefined, "example one"));
+    expect(api.getCatalog).toHaveBeenCalledWith("pg_commerce"); // default source
+    fireEvent.click(await screen.findByText("sq total one"));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledWith("analytics", undefined, "sq total one", "pg_commerce"));
     await waitFor(() => expect(window.location.search).toBe(`?run=${q.run_id}`));
     fireEvent.click(screen.getByRole("button", { name: "← New analysis" }));
     expect(await heading("What would you like to analyze?")).toBeTruthy();
     expect(window.location.search).toBe("");
+  });
+
+  it("switching the source re-reads that source's catalog and asks with it; an unconfigured one is never sent", async () => {
+    window.history.replaceState(null, "", "/");
+    vi.mocked(api.getSources).mockResolvedValue(analyticsSources(false) as never);
+    vi.mocked(api.createRun).mockResolvedValue(q);
+    render(<ControlPlane />);
+    expect(await screen.findByText("Source not configured")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Question"), { target: { value: "typed" } });
+    expect((screen.getByRole("button", { name: "Analyze" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByRole("combobox", { name: "Data source" }), { target: { value: "pg_fixture" } });
+    await waitFor(() => expect(api.getCatalog).toHaveBeenLastCalledWith("pg_fixture"));
+    fireEvent.click(await screen.findByText("example one"));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledWith("analytics", undefined, "example one", "pg_fixture"));
+    expect(api.createRun).toHaveBeenCalledTimes(1);
   });
 });

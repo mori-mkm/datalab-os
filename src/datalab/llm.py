@@ -22,17 +22,20 @@ class OllamaClient:
             return False
         return any(m.get("name") == self.model for m in tags.get("models", []))
 
-    def generate(self, prompt: str) -> str:
-        response = httpx.post(
-            f"{self.url}/api/chat",
-            json={
-                "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": False,
-                "think": False,  # qwen3: skip the reasoning trace, we only want the answer
-                "options": {"temperature": 0.2, "num_predict": 300},
-            },
-            timeout=self.timeout,
-        )
+    def generate(self, prompt: str, *, json_format: bool = False) -> str:
+        """`json_format=True` (analytics parser only) asks Ollama for a JSON object, without a reasoning trace,
+        with room for the whole object; the default keeps head_ds/report behaviour unchanged."""
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+            "think": False,  # qwen3: skip the reasoning trace, we only want the answer
+            "options": {"temperature": 0.2, "num_predict": 300},
+        }
+        if json_format:
+            payload["messages"][0]["content"] = f"/no_think\n{prompt}"
+            payload["format"] = "json"
+            payload["options"] = {"temperature": 0, "num_predict": 1024}
+        response = httpx.post(f"{self.url}/api/chat", json=payload, timeout=self.timeout)
         response.raise_for_status()
         return response.json()["message"]["content"].strip()

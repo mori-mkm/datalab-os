@@ -99,8 +99,27 @@ F10 (aba Analytics) foi **substituída** pelo Ask Data (sem duplicação).
 | F16 | Analyses / History (`?view=analyses`, `?view=history`) | Filtrar, Open, Agent execution | Lista com tipo, pergunta/projeto, data, desfecho (`RunInfo.analytics_outcome`); reabrir = replay | demonstrada: `07_history_*.png`, `07b_reopened_from_analyses.png`; reabrir criou 0 runs (`evidence_up.json`) | runs anteriores a esta sprint sem `analytics_outcome` aparecem como Completed/Approved |
 | F17 | Agent Execution (`?view=ops`) | Run demo / Run real / Run real (leaky); abrir run analytics | Console anterior intacto; grafo conforme o modo; banner "Open this analysis in Ask Data" | demonstrada: real APPROVED, leaky REJECTED, demo completed sem veredito (`09_graph_ds_*.png`); grafo SQL `08_graph_sql_analytics_*.png` | — |
 | F18 | Diagnostics (`?view=diagnostics`) | Abrir / Refresh | API, LLM, banco analytics, contagem do grafo | demonstrada: `11_diagnostics_*.png` | — |
-| F19 | Exportar CSV (P2) | Export CSV numa resposta aprovada | Exatamente `answer.table`; RFC 4180; guarda contra fórmulas | implementada, testada em unidade (`lib/analytics.test.ts`) | só respostas APPROVED |
+| F19 | Exportar CSV (P2) | Export CSV numa resposta aprovada | Exatamente `answer.table`; RFC 4180; guarda contra fórmulas | implementada, testada em unidade (`lib/analytics.test.ts`); **download real no navegador demonstrado em 05/12** (ANALYTICS-003: `export_by_category.csv` = `answer.table`; `export_formula_guard.csv` com `'=1+1`) | só respostas APPROVED |
 
-## 4. Atualização obrigatória ao entregar
+## 3b. ANALYTICS-003 (v0.5 Semantic Analytics) e ANALYTICS-004 (v0.6 Unity Catalog)
+
+Precondições: as de §3 + `datalab_commerce` inicializado (`python -m datalab.analytics_db.bootstrap`, ver
+`docs/analytics/SEMANTICS.md`) e `DATALAB_COMMERCE_DSN`; para v0.6, a stack `infra/unity-catalog` no ar, provisionada
+(`uc_admin.py init|provision`; tokens de 8 h re-emitidos com `uc_admin.py tokens`) e `DATALAB_UC_ENDPOINT`/`DATALAB_UC_TOKEN`.
+Seletor **Data source** no Ask Data: `pg_commerce` (padrão), `pg_fixture` (v0.4), `uc_commerce` (só quando configurado).
+Evidências: `workspace/evidence/analytics-003/` e `analytics-004/` (git-ignored), 05/12/2026, API :8030 / UI :3030.
+
+| ID | Funcionalidade / rota | Ação do usuário | Esperado | Observado (evidência) | Limitações |
+| --- | --- | --- | --- | --- | --- |
+| F20 | Base commerce sintética | bootstrap | 15.547 pedidos, 800 clientes, 40 produtos, 2025-01..2026-11, seed 20250101, fingerprint fixo; fixture v0.4 intacta | testes `test_commerce_data`/`test_commerce_db`; oracle próprio (SEMANTICS §4) | literais §4(b) aguardam aprovação do Matheus |
+| F21 | Métricas semânticas | Perguntar receita / pedidos / clientes / ticket médio / itens / participação / variação | Definições de SEMANTICS §2, SQL governado parametrizado no perfil `commerce_analyst` | smoke `semantic_ui_smoke.py` 23/23; evaluator: 45/46 iguais ao oracle independente (o 46º = recusa D3 esperada) | sem Text-to-SQL; vocabulário fechado em pt-BR |
+| F22 | Formas de análise | total, ranking (top N), por categoria/segmento/região, série mensal (linha), comparação de 2 períodos, participação | Gráfico de linha para série, barras para categorias; KPIs, tabela, revisão, SQL | demonstrada nos 2 tamanhos (`workspace/evidence/analytics-003/*.png`, `evaluator/rerun/`) | comparação: filtros valem para os dois períodos (`compare_side_filters` pede reformulação) |
+| F23 | Esclarecimentos e recusas | RJ/BA, "quantas vendas", sem ano, "mês passado", "por que", negação | Cartões distintos, nenhuma cifra | smoke + evaluator (todas as linhas de SEMANTICS §5) | Ollama opcional: o modelo real `qwen3:4b-8k` falha fechado (L1) |
+| F24 | Revisão independente v0.5 | — | Verificação com SQL próprio + re-derivação da pergunta; 39 adulterações rejeitadas | evaluator `VERDICT.md`; testes adversariais | REJECTED na UI demonstrado com run copiada/alterada |
+| F25 | Fonte Unity Catalog (`uc_commerce`) | Escolher a fonte e perguntar | DuckDB lê o snapshot Delta; cada tabela autorizada pelo UC para `datalab-runtime@datalab.local`; sem fallback ao PostgreSQL | ao vivo: receita nov/2026 1.570.594,54 e top 5 APPROVED; evaluator: 5 perguntas = oracle | snapshot estático, **não sincronizado**; extensão `delta` do DuckDB bloqueada → delta-rs + `read_parquet` |
+| F26 | Data Explorer UC | Data Explorer com `uc_commerce` | Catálogo/schemas/tabelas/colunas reais lidos do UC como runtime; sem preview | evaluator: screenshots `analytics-004/evaluator/` | schema restrito invisível ao runtime (correto) |
+| F27 | Governance UC | Governance com `uc_commerce` | 11 linhas com estado real: autorização, principal, grants, restrita negada, escrita negada (verificados); storage e isolamento das credenciais de admin **not enforced**; snapshot observado; row filters/masks e Unity Gateway indisponíveis | ao vivo + evaluator (UC parado → tudo Unavailable, nada verde) | proteção só na API do UC (`file://`); credenciais de admin legíveis pelo mesmo usuário do SO |
+
+
 
 Para cada entrada tocada, registrar: estado (`proposta`, `implementada não verificada`, `demonstrada`, `bloqueada`), caminho/endpoint real, comando ou ação de UI, evidência relativa, data e SHA/diff. Separar falhas do produto, ambiente de verificação e documentação desatualizada. Não marcar uma feature como demonstrada apenas por possuir testes unitários ou pelo relato do agente.

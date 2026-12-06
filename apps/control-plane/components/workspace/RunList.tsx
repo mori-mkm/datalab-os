@@ -56,7 +56,10 @@ export function RunList({ title, description, runs, analyticsOnly, onOpen }: Pro
             return (
               <li key={run.run_id} className="runlist__row">
                 <span className="runlist__type">{MODE_LABEL[run.mode] ?? run.mode}</span>
-                <span className="runlist__title" title={run.run_id}>{titleOf(run)}</span>
+                <span className="runlist__title" title={run.run_id}>
+                  <span>{titleOf(run)}</span>
+                  {run.source && <> <code className="muted" aria-label={`Source ${run.source}`}>{run.source}</code></>}
+                </span>
                 <span className="runlist__date muted">{run.created_at ? new Date(run.created_at).toLocaleString() : "—"}</span>
                 <span className={`pill pill--${outcome.tone}`}>{outcome.label}</span>
                 <span className="runlist__actions">
