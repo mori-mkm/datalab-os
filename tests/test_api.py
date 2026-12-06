@@ -3,16 +3,16 @@ import asyncio
 import time
 
 import pytest
+from conftest import operator_client
 from fastapi.testclient import TestClient
 
-from datalab.api.app import create_app
 from datalab.schemas.event import ExecutionEvent
 from datalab.services.run_store import RunStore
 
 
 @pytest.fixture
 def client(settings):
-    with TestClient(create_app(settings)) as c:
+    with operator_client(settings) as c:
         yield c
 
 
@@ -104,7 +104,7 @@ def _wait_disk_terminal(settings, run_id):
 
 def test_restart_reconstructs_demo_real_and_rejected_through_all_endpoints(settings):
     saved = {}
-    with TestClient(create_app(settings)) as first:
+    with operator_client(settings) as first:
         for mode, config, expected in [
             ("demo", "problem.example", "completed"),
             ("real", "problem.example", "completed"),
@@ -120,7 +120,7 @@ def test_restart_reconstructs_demo_real_and_rejected_through_all_endpoints(setti
             assert _sse_events(first.get(f"/api/runs/{rid}/stream").text.splitlines()) == events
             saved[rid] = (info, events)
     del first  # new app has no memory from app A
-    with TestClient(create_app(settings)) as second:
+    with operator_client(settings) as second:
         assert second.app.state.runs._runs == {}
         listed = second.get("/api/runs").json()
         assert [r["run_id"] for r in listed] == sorted(saved, reverse=True)
@@ -149,7 +149,7 @@ def test_restart_interrupted_and_missing_terminal_replay(settings, partial_run):
         run_id=rid, mode="demo", project_name="p", status="completed", created_at=datetime.now(timezone.utc),
     ))
     before = {str(p): p.read_bytes() for p in settings.workspace_dir.rglob("*") if p.is_file()}
-    with TestClient(create_app(settings)) as restarted:
+    with operator_client(settings) as restarted:
         for run_id, expected in [(partial_run, "error"), (rid, "completed")]:
             assert restarted.get(f"/api/runs/{run_id}").json()["status"] == expected
             events = restarted.get(f"/api/runs/{run_id}/events").json()

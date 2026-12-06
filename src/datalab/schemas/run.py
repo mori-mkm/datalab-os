@@ -12,6 +12,17 @@ Status = Literal["waiting", "running", "completed", "rejected", "error"]
 RunMode = Literal["demo", "real", "analytics"]
 
 
+class RunOrigin(BaseModel):
+    """Who started a run (ANALYTICS-006 C4). `principal` is the authenticated identity; `client` is a label only."""
+
+    channel: Literal["mcp", "ui", "playground"]  # mcp = a bearer client of the gateway (the MCP server); playground = UI session
+    principal: str
+    client: str | None = None
+    tool: str | None = None
+    call_id: str | None = None
+    correlation_id: str | None = None
+
+
 class RunInfo(BaseModel):
     run_id: str
     mode: RunMode
@@ -27,3 +38,4 @@ class RunInfo(BaseModel):
     question: str | None = None  # analytics runs only
     analytics_outcome: str | None = None  # analytics_answer.outcome of a finished analytics run
     source: str | None = None  # analytics source id (null on runs created before v0.5)
+    origin: RunOrigin | None = None  # null on runs created before v0.7

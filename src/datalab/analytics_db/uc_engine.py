@@ -476,9 +476,15 @@ def _runtime(settings: Any) -> str:
     return url.rstrip("/")
 
 
-def _post_runtime(url: str, path: str, body: dict | None = None) -> Any:
+def _runtime_headers(settings: Any) -> dict:
+    """ANALYTICS-006 C7: the API's service credential for uc-runtime (the runtime stores only its SHA-256)."""
+    secret = getattr(settings, "uc_runtime_token", None)
+    return {"authorization": f"Bearer {secret.get_secret_value()}"} if secret is not None else {}
+
+
+def _post_runtime(url: str, path: str, body: dict | None = None, headers: dict | None = None) -> Any:
     try:
-        with httpx.Client(timeout=RUNTIME_TIMEOUT, transport=_TRANSPORT) as c:
+        with httpx.Client(timeout=RUNTIME_TIMEOUT, transport=_TRANSPORT, headers=headers or {}) as c:
             r = c.post(url + path, json=body) if body is not None else c.get(url + path)
     except httpx.TimeoutException:
         raise AnalyticsDbError("timeout", "Unity Catalog runtime timed out") from None
@@ -501,7 +507,7 @@ def run_all(settings: Any, profile: dict, queries: list[dict],
             [(q["purpose"], q["sql"], json_params(q["params"])) for q in queries_for(intent, kind)]:
         raise ValueError("queries do not match the governed builder for this intent")
     url = _runtime(settings)
-    status, body = _post_runtime(url, "/v1/query", {"intent": intent, "kind": kind})
+    status, body = _post_runtime(url, "/v1/query", {"intent": intent, "kind": kind}, _runtime_headers(settings))
     try:
         if status != 200:
             err = _Error.model_validate(body.get("error") if isinstance(body, dict) else None)
@@ -561,7 +567,7 @@ def catalog(settings: Any) -> dict:
     unexpected response is an `error` code with every governance row `unavailable` (no fabricated state)."""
     try:
         url = _runtime(settings)
-        status, body = _post_runtime(url, "/v1/catalog")
+        status, body = _post_runtime(url, "/v1/catalog", headers=_runtime_headers(settings))
         if status != 200:
             raise AnalyticsDbError("unavailable", "Unity Catalog runtime error")
         out = _Catalog.model_validate(body).model_dump()

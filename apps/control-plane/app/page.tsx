@@ -20,9 +20,12 @@ import { DataExplorer } from "@/components/workspace/DataExplorer";
 import { RunList } from "@/components/workspace/RunList";
 import { Governance } from "@/components/ops/Governance";
 import { Diagnostics } from "@/components/ops/Diagnostics";
+import { AiGateway, RunOriginBlock, type GatewayTab } from "@/components/ops/AiGateway";
+import { SignIn } from "@/components/shell/SignIn";
 import type { SourcesState } from "@/components/workspace/SourcePicker";
 import { askableSource, catalogSource, DEFAULT_SOURCE, sourceLabel } from "@/lib/analytics";
-import { API_URL, createRun, getCatalog, getGraph, getHealth, getRun, getSources, listRuns, streamUrl } from "@/lib/api";
+import { API_URL, createRun, getCatalog, getGraph, getHealth, getRun, getSources, listRuns, signOut, streamUrl } from "@/lib/api";
+import { onUnauthorized, UnauthorizedError, type AuthCode } from "@/lib/auth";
 import { applyEvent, initialView, type RunView } from "@/lib/events";
 import type { ExecutionEvent, GraphMeta, Health, RunInfo, RunMode } from "@/lib/types";
 
@@ -47,7 +50,24 @@ function writeUrl(page: View, run: RunInfo | null) {
   window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
 }
 
-export default function ControlPlane() {
+/**
+ * Operator session gate (ANALYTICS-006 C3): any 401 opens Sign in over the app; a successful sign-in remounts the app,
+ * so every read (graph, runs, catalog, stream) is redone with the session cookie.
+ */
+export default function Page() {
+  const [auth, setAuth] = useState<AuthCode | null>(null);
+  const [session, setSession] = useState(0);
+  useEffect(() => onUnauthorized(setAuth), []);
+  const leave = () => { signOut().then(() => setAuth("signed_out"), () => setAuth("signed_out")); };
+  return (
+    <>
+      <ControlPlane key={session} onSignOut={leave} />
+      {auth && <SignIn code={auth} onSignedIn={() => { setAuth(null); setSession((n) => n + 1); }} />}
+    </>
+  );
+}
+
+function ControlPlane({ onSignOut }: { onSignOut: () => void }) {
   const [meta, setMeta] = useState<GraphMeta | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -63,6 +83,8 @@ export default function ControlPlane() {
   const [sources, setSources] = useState<SourcesState>(null);
   // Switched by the user, or by opening a run recorded with a listed source; never to a source the server does not list.
   const [selectedSource, setSelectedSource] = useState(DEFAULT_SOURCE);
+  const [gatewayTab, setGatewayTab] = useState<GatewayTab>("overview");
+  const [focusCall, setFocusCall] = useState<string | null>(null); // Audit narrowed to one call (from a run's origin)
   const sourceRef = useRef(DEFAULT_SOURCE);
   const sourcesRef = useRef<SourcesState>(null);
   const runSourceRef = useRef<string | null>(null); // the open run's recorded source, applied once the source list is known
@@ -119,7 +141,7 @@ export default function ControlPlane() {
 
   const attach = useCallback((runId: string) => {
     source.current?.close();
-    const es = new EventSource(streamUrl(runId)); // the browser reconnects with Last-Event-ID; the reducer dedupes by seq
+    const es = new EventSource(streamUrl(runId), { withCredentials: true }); // the browser reconnects with Last-Event-ID; the reducer dedupes by seq
     source.current = es;
     es.onmessage = (message) => {
       if (!mounted.current || source.current !== es) return;
@@ -173,9 +195,10 @@ export default function ControlPlane() {
         if (runId && !run) setBackendError(`Cannot open ${runId}: run not found`);
         show(runGraph, run);
         setPage((current) => current ?? asked ?? defaultView(run)); // a view the user picked meanwhile wins
-      } catch {
+      } catch (error) {
         if (cancelled) return;
-        setBackendError(`Cannot reach the API at ${API_URL}. Start it: uvicorn datalab.api.app:app`);
+        // A 401 opens Sign in (the shell listens); it is not an unreachable API.
+        setBackendError(error instanceof UnauthorizedError ? "Sign in to continue." : `Cannot reach the API at ${API_URL}. Start it: uvicorn datalab.api.app:app`);
         setPage((current) => current ?? asked ?? "ask");
       }
     })();
@@ -222,8 +245,8 @@ export default function ControlPlane() {
     }
   };
 
-  /** Replay of a stored run (never createRun). `target` = the view to show it in; default: stay where we are. */
-  const openRun = async (runId: string, target?: View) => {
+  /** Replay of a stored run (never createRun). `target` = the view to show it in; default: stay where we are; null: the run's own default view. */
+  const openRun = async (runId: string, target?: View | null) => {
     if (!meta) return;
     const ticket = ++opening.current;
     try {
@@ -232,7 +255,7 @@ export default function ControlPlane() {
       if (!mounted.current || ticket !== opening.current) return;
       setSelected(null);
       show(graph, run);
-      const next = target ?? page ?? defaultView(run);
+      const next = target === null ? defaultView(run) : target ?? page ?? defaultView(run);
       setPage(next);
       writeUrl(next, run);
       setBackendError(null);
@@ -245,6 +268,13 @@ export default function ControlPlane() {
     setPage(next);
     writeUrl(next, runInfo);
   };
+
+  const auditCall = (callId: string) => {
+    setFocusCall(callId);
+    setGatewayTab("audit");
+    navigate("gateway");
+  };
+  const origin = <RunOriginBlock run={runInfo} onAudit={auditCall} />;
 
   // Back to the Ask Data landing: detaches from the open run (nothing is cancelled, deleted or re-run).
   const closeRun = () => {
@@ -277,10 +307,12 @@ export default function ControlPlane() {
 
   return (
     <div className="shell">
-      <Sidebar active={page} catalog={shown} sourceLabel={currentSourceLabel} health={health} onNavigate={navigate} />
+      <Sidebar active={page} catalog={shown} sourceLabel={currentSourceLabel} health={health} onNavigate={navigate} onSignOut={onSignOut} />
       {page === null && workspace(<div className="muted">Loading…</div>)}
       {page === "ask" &&
         workspace(
+          <>
+          {origin}
           <AskData
             view={view}
             run={runInfo}
@@ -296,7 +328,8 @@ export default function ControlPlane() {
             onOpen={(id) => openRun(id, "ask")}
             onNavigate={navigate}
             onNew={closeRun}
-          />,
+          />
+          </>,
         )}
       {page === "explorer" && workspace(
           <DataExplorer
@@ -333,6 +366,16 @@ export default function ControlPlane() {
           />,
         )}
       {page === "governance" && workspace(<Governance catalog={shown} sourceLabel={currentSourceLabel} />)}
+      {page === "gateway" &&
+        workspace(
+          <AiGateway
+            tab={gatewayTab}
+            onTab={(t) => { setGatewayTab(t); if (t !== "audit") setFocusCall(null); }}
+            focusCall={focusCall}
+            onClearFocus={() => setFocusCall(null)}
+            onOpenRun={(id) => openRun(id, null)}
+          />,
+        )}
       {page === "diagnostics" && workspace(<Diagnostics catalog={shown} onRefreshCatalog={refreshCatalog} />)}
       {page === "ops" && (
         <div className="app">
@@ -352,6 +395,7 @@ export default function ControlPlane() {
               <button className="link" onClick={() => navigate("ask")}>Open this analysis in Ask Data</button>
             </div>
           )}
+          {origin}
           <TabNav active={tab} onSelect={setTab} />
           {tab === "execution" && (
             <>

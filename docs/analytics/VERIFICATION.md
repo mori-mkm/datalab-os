@@ -107,6 +107,25 @@ e perguntando via API (ver `workspace/evidence/analytics-005/g11-g12/live.log`);
 Resultados de 06/12/2026: pytest com serviços 984 passed, sem serviços 914 passed + 70 skipped (exit 0); vitest 183;
 lint/tsc/build exit 0; navegador UC 19/19, v0.5 23/23, v0.4 10/10.
 
+### 1.5 MCP governado e DataLab AI Gateway (ANALYTICS-006)
+
+Toda rota `/api/*` (exceto `/health`) exige um principal: token bearer ou sessão do operador (cookie HttpOnly,
+SameSite=Strict). Abra a UI em **127.0.0.1** (não `localhost`) e entre com o conteúdo de
+`infra\gateway\.state\tokens\operator.token`. O `uc-runtime` só atende `/v1/*` com a credencial de serviço da API.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\gateway_admin.py issue                 # tokens (uma vez; imprime só caminhos)
+.\.venv\Scripts\python.exe infra\unity-catalog\uc_admin.py runtime-client # credencial API -> uc-runtime (uma vez)
+.\scripts\start-local.ps1 -ApiPort 8030 -UiPort 3030
+.\.venv\Scripts\python.exe -m pytest -q tests\test_gateway.py tests\test_mcp_stdio.py
+.\.venv\Scripts\python.exe -X utf8 scripts\mcp_verify.py --api http://127.0.0.1:8030     # cliente MCP oficial (stdio)
+$env:DATALAB_SMOKE_UI = "http://127.0.0.1:3030"; $env:DATALAB_SMOKE_API = "http://127.0.0.1:8030"
+.\.venv\Scripts\python.exe -X utf8 scripts\gateway_ui_smoke.py           # AI Gateway no navegador + screenshots
+```
+
+Clientes externos (sem alterar configurações globais): `docs/analytics/MCP.md`.
+Os smokes v0.4/v0.5/UC entram como operador via `scripts/smoke_auth.py`; suas asserções não mudaram.
+
 ## 2. Oracle de aceitação: fixture fixa
 
 A fixture abaixo é propositalmente pequena e exclusivamente sintética, separada de qualquer seed volumoso opcional. Uma linha equivale a um pedido; receita = soma do valor líquido dos pedidos concluídos no período, em BRL. Datas de início inclusivas e fim exclusivas; não contar cancelados. A fixture pode usar IDs arbitrários, mas não alterar valores esperados sem aprovação humana.

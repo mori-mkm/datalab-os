@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
 from datalab.analytics_db import sources
 from datalab.api.events import event_stream, replay_stream
+from datalab.api.gateway import operator
 from datalab.schemas.event import EventType, ExecutionEvent
 from datalab.schemas.problem import load_problem
 from datalab.schemas.run import RunInfo, RunMode
@@ -39,8 +40,9 @@ def _known_run(request: Request, run_id: str) -> RunInfo:
 
 
 @router.post("/runs", status_code=202)
-def create_run(body: RunRequest, request: Request) -> RunInfo:
+def create_run(body: RunRequest, request: Request, who: str = Depends(operator)) -> RunInfo:
     service = _service(request)
+    origin = {"channel": "ui", "principal": who}  # C4: from the authenticated identity, never the body
     problem = None
     if body.mode == "analytics":
         question = (body.question or "").strip()
@@ -51,7 +53,7 @@ def create_run(body: RunRequest, request: Request) -> RunInfo:
             raise HTTPException(422, "unknown source")
         if sources.status(service.settings, source) == "reserved":
             raise HTTPException(422, "source reserved")
-        return service.start("analytics", question=question, source=source)
+        return service.start("analytics", question=question, source=source, origin=origin)
     if body.mode == "real":
         if not re.fullmatch(r"[\w.-]+", body.config):
             raise HTTPException(422, "invalid config name")
@@ -62,7 +64,7 @@ def create_run(body: RunRequest, request: Request) -> RunInfo:
             problem = load_problem(path)
         except ValidationError as exc:
             raise HTTPException(422, str(exc)) from exc
-    return service.start(body.mode, problem)
+    return service.start(body.mode, problem, origin=origin)
 
 
 @router.get("/runs")

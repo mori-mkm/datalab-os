@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from test_commerce_data import PINNED_MONTHS, oracle, ranking
 
 from datalab.analytics_db import uc_engine
@@ -39,6 +40,16 @@ def _infra_env() -> dict[str, str]:
 
 _ENV = _infra_env()
 RUNTIME_URL = os.environ.get("DATALAB_UC_RUNTIME_URL")
+
+
+def _root_env(key: str) -> str | None:
+    path = ROOT / ".env"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return os.environ.get(key) or next((ln.split("=", 1)[1].strip() for ln in lines if ln.startswith(f"{key}=")), None)
+
+
+# ANALYTICS-006 C7: the API's service credential for uc-runtime /v1/* (value never printed)
+RUNTIME_SECRET = SecretStr(_root_env("DATALAB_UC_RUNTIME_TOKEN") or "")
 UC_URL = _ENV.get("DATALAB_UC_ENDPOINT")
 TOKEN = _ENV.get("DATALAB_UC_TEST_RUNTIME_TOKEN")
 NOACCESS = _ENV.get("DATALAB_UC_NOACCESS_TOKEN")
@@ -59,7 +70,7 @@ def data():
 def _run(question: str, kind: str = "answer") -> dict:
     intent = parse(question, source="uc_commerce")
     assert intent["outcome"] == "supported"
-    return run_all(SimpleNamespace(uc_runtime_url=RUNTIME_URL), UC_PROFILE, queries_for(intent, kind),
+    return run_all(SimpleNamespace(uc_runtime_url=RUNTIME_URL, uc_runtime_token=RUNTIME_SECRET), UC_PROFILE, queries_for(intent, kind),
                    intent=intent, kind=kind)
 
 
@@ -125,7 +136,7 @@ def test_service_run_is_approved_and_equals_oracle(data, tmp_path):
     from datalab.services.run_service import RunService
 
     settings = Settings(workspace_dir=tmp_path, llm_mode="off", handoff_delay=0, demo_delay=0,
-                        uc_runtime_url=RUNTIME_URL)
+                        uc_runtime_url=RUNTIME_URL, uc_runtime_token=RUNTIME_SECRET)
     info = RunService(settings).run_sync("analytics", question=NOV, source="uc_commerce")
     run_dir = tmp_path / info.run_id
     load = lambda name: json.loads((run_dir / name).read_text("utf-8"))  # noqa: E731
@@ -153,7 +164,7 @@ EXPECTED = {"uc_authorization": "verified", "uc_token": "configured", "runtime_i
 
 
 def test_catalog_governance_live():
-    out = catalog(SimpleNamespace(uc_runtime_url=RUNTIME_URL))
+    out = catalog(SimpleNamespace(uc_runtime_url=RUNTIME_URL, uc_runtime_token=RUNTIME_SECRET))
     assert out["available"] and out["error"] is None, out["error"]
     assert out["observed"] == {"current_user": UC_PROFILE["role"]}
     assert out["engine"] == {"name": "duckdb+unity_catalog", "native": True} and out["snapshot"]["exported_at"]

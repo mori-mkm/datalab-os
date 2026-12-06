@@ -89,3 +89,42 @@ describe("analytics sources (v0.5)", () => {
     expect(urls[4]).toMatch(/\/api\/analytics\/preview\/a\.b$/);
   });
 });
+
+describe("operator session (ANALYTICS-006 C3)", () => {
+  it("every call carries the session cookie, the artifact fetch included", async () => {
+    const fetchMock = stub({ ok: true, status: 200, json: async () => [], text: async () => "" });
+    await listRuns();
+    await getArtifact("run_1", "a.json");
+    for (const call of fetchMock.mock.calls) expect(call[1].credentials).toBe("include");
+  });
+
+  it("a 401 is broadcast with the backend code and thrown as UnauthorizedError", async () => {
+    const { onUnauthorized, UnauthorizedError } = await import("./auth");
+    const seen: string[] = [];
+    const stop = onUnauthorized((code) => seen.push(code));
+    stub({ ok: false, status: 401, json: async () => ({ detail: { code: "token_expired" } }) });
+    await expect(getGraph()).rejects.toBeInstanceOf(UnauthorizedError);
+    stub({ ok: false, status: 401, json: async () => { throw new Error("no body"); } });
+    await expect(getArtifact("run_1", "a.json")).rejects.toThrow("401");
+    stop();
+    expect(seen).toEqual(["token_expired", "unauthenticated"]);
+  });
+
+  it("signIn posts the token once and reports why it was refused; nothing is stored", async () => {
+    const { signIn } = await import("./api");
+    const fetchMock = stub({ ok: true, status: 200 });
+    expect(await signIn("t0k")).toBeNull();
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/session$/);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", credentials: "include" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ token: "t0k" });
+    stub({ ok: false, status: 401, json: async () => ({ detail: { code: "token_expired" } }) });
+    expect(await signIn("old")).toBe("token_expired");
+  });
+
+  it("gateway audit sends only the filters given", async () => {
+    const { getGatewayAudit } = await import("./api");
+    const fetchMock = stub({ ok: true, status: 200, json: async () => [] });
+    await getGatewayAudit({ principal: "p1", decision: "" });
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/gateway\/audit\?limit=500&principal=p1$/);
+  });
+});

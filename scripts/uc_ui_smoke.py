@@ -20,6 +20,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from smoke_auth import sign_in  # noqa: E402
 from semantic_ui_smoke import UI, api, artifact, ask, shown  # noqa: E402
 
 OUT = Path(__file__).resolve().parents[1] / "workspace" / "evidence" / "analytics-005" / "ui"
@@ -51,6 +52,7 @@ def main() -> int:
         browser = p.chromium.launch(channel="msedge")
         for w, h in ((1440, 900), (1366, 768)):
             page = browser.new_page(viewport={"width": w, "height": h})
+            sign_in(page)
             page.on("console", lambda m: errors.append(f"{w}: {m.text}") if m.type == "error" else None)
             last_run = None
             for slug, question, expected, oracle in CASES:

@@ -16,12 +16,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from datalab.analytics_db import uc_engine, uc_runtime, verification
 from datalab.analytics_db.executor import AnalyticsDbError
 from datalab.analytics_db.intent import parse
 from datalab.analytics_db.uc_engine import TABLES, UC_PROFILE, catalog, queries_for, run_all, to_duckdb
 
+CLIENT = "api-client-token-41be"  # fake API->runtime service token (C7)
 TOKEN = "uc-test-token-7f3a9c"  # fake; must never appear in artifacts, events or errors
 SECRET = "vended-secret-91be"  # fake vended secret key; same rule
 ROLE = UC_PROFILE["role"]
@@ -122,6 +124,9 @@ def stack(monkeypatch, tmp_path, server):
     token_file.write_text(TOKEN, "utf-8")
     monkeypatch.setattr(uc_runtime, "ENDPOINT", UC)
     monkeypatch.setattr(uc_runtime, "TOKEN_FILE", token_file)
+    client_hash = tmp_path / "client.sha256"
+    client_hash.write_text(hashlib.sha256(CLIENT.encode()).hexdigest(), "utf-8")
+    monkeypatch.setattr(uc_runtime, "CLIENT_HASH_FILE", client_hash)
     monkeypatch.setattr(uc_runtime, "self_checks", lambda: [dict(r) for r in SELF_CHECKS])
     monkeypatch.setattr(uc_runtime, "storage_checks", lambda c: [dict(r) for r in STORAGE])
     real = httpx.HTTPTransport()
@@ -146,7 +151,8 @@ def stack(monkeypatch, tmp_path, server):
             if req.url.host != "runtime.test":
                 return uc(req)
             fwd = httpx.Request(req.method, f"http://127.0.0.1:{server}{req.url.raw_path.decode()}",
-                                headers={"content-type": req.headers.get("content-type", "")}, content=req.content)
+                                headers={"content-type": req.headers.get("content-type", ""),
+                                         "authorization": req.headers.get("authorization", "")}, content=req.content)
             resp = real.handle_request(fwd)
             try:
                 return httpx.Response(resp.status_code, content=resp.read(),
@@ -163,7 +169,7 @@ def stack(monkeypatch, tmp_path, server):
 
 
 def _settings(url=RUNTIME):
-    return SimpleNamespace(uc_runtime_url=url)
+    return SimpleNamespace(uc_runtime_url=url, uc_runtime_token=SecretStr(CLIENT))
 
 
 def _run(intent: dict, kind: str = "answer", events=None) -> dict:
@@ -341,7 +347,7 @@ def _raise(exc_type):
 def valid_body(stack) -> dict:
     """A genuine /v1/query answer for NOV (answer kind), taken from the real Handler."""
     stack()
-    with httpx.Client(transport=uc_engine._TRANSPORT) as c:
+    with httpx.Client(transport=uc_engine._TRANSPORT, headers={"authorization": f"Bearer {CLIENT}"}) as c:
         r = c.post(f"{RUNTIME}/v1/query", json={"intent": _intent(), "kind": "answer"})
     assert r.status_code == 200
     return r.json()
@@ -690,7 +696,7 @@ def test_native_run_rejects_before_any_http_call(monkeypatch, i):
 
 def test_runtime_handler_rejects_bad_requests(stack, server):
     stack()
-    with httpx.Client(base_url=f"http://127.0.0.1:{server}") as c:
+    with httpx.Client(base_url=f"http://127.0.0.1:{server}", headers={"authorization": f"Bearer {CLIENT}"}) as c:
         assert c.post("/v1/query", content=b"x", headers={"content-type": "text/plain"}).status_code == 400
         assert c.post("/v1/query", content=b"{", headers={"content-type": "application/json"}).status_code == 400
         assert c.post("/v1/query", json={"intent": {}}).status_code == 400
@@ -704,12 +710,11 @@ def test_runtime_handler_rejects_bad_requests(stack, server):
 
 @pytest.fixture
 def uc_client(settings, stack):
-    from fastapi.testclient import TestClient
-
-    from datalab.api.app import create_app  # lazy: importing the app module loads the root .env
+    from conftest import operator_client
 
     settings.uc_runtime_url = RUNTIME
-    with TestClient(create_app(settings)) as client:
+    settings.uc_runtime_token = SecretStr(CLIENT)
+    with operator_client(settings) as client:
         yield client
 
 
@@ -890,3 +895,39 @@ def test_reviewer_wording_guard_is_two_sided(stack):
     for bad in ({**answer, "message": semantic_answer.ANSWERED},
                 {**answer, "limitations": answer["limitations"] + [LIMITATION["scope"]]}):
         assert semantic_review.review(intent, query, bad, ver)["verdict"] == "REJECTED"
+
+
+# ---------- ANALYTICS-006 C7 / B03: runtime /v1/* only for the API's service credential ----------
+
+@pytest.mark.parametrize("auth", [None, "Bearer wrong-token", "Basic " + CLIENT, "Bearer " + CLIENT + "x"])
+def test_runtime_refuses_unauthenticated_clients_before_any_work(stack, server, auth):
+    fake = stack()
+    headers = {"authorization": auth} if auth else {}
+    intent = parse("Qual foi a receita de novembro de 2026?", source="uc_commerce")
+    with httpx.Client(base_url=f"http://127.0.0.1:{server}", headers=headers) as c:
+        query = c.post("/v1/query", json={"intent": intent, "kind": "answer"})
+        cat = c.get("/v1/catalog")
+        health = c.get("/healthz")
+    assert query.status_code == cat.status_code == 401
+    assert query.json()["error"]["code"] == cat.json()["error"]["code"] == "auth_failed"
+    assert health.status_code == 200
+    assert stack.ducks == [] and fake.calls == []  # nothing reached UC or DuckDB
+    assert TOKEN not in query.text + cat.text and CLIENT not in query.text + cat.text
+
+
+def test_runtime_without_hash_file_refuses_everyone(stack, server, monkeypatch, tmp_path):
+    stack()
+    monkeypatch.setattr(uc_runtime, "CLIENT_HASH_FILE", tmp_path / "missing.sha256")
+    with httpx.Client(base_url=f"http://127.0.0.1:{server}", headers={"authorization": f"Bearer {CLIENT}"}) as c:
+        assert c.get("/v1/catalog").status_code == 401
+
+
+def test_host_sends_the_service_token_and_maps_refusal_to_auth_failed(stack, monkeypatch):
+    stack()
+    intent = parse("Qual foi a receita de novembro de 2026?", source="uc_commerce")
+    bad = SimpleNamespace(uc_runtime_url=RUNTIME, uc_runtime_token=SecretStr("not-the-token"))
+    with pytest.raises(AnalyticsDbError) as exc:
+        run_all(bad, UC_PROFILE, queries_for(intent, "answer"), intent=intent, kind="answer")
+    assert exc.value.code == "auth_failed"
+    assert catalog(bad)["error"] == "unavailable"  # catalog: fail closed, every row unavailable
+    assert _run(intent)["profile"] == UC_PROFILE  # the right token works

@@ -5,10 +5,12 @@ import ControlPlane from "./page";
 import * as api from "@/lib/api";
 import { analyticsCatalog, analyticsSources, commerceCatalog, meta } from "@/lib/fixtures";
 import type { RunInfo } from "@/lib/types";
+import { reportUnauthorized, UnauthorizedError } from "@/lib/auth";
 
 vi.mock("@/lib/api", () => ({
   API_URL: "http://test", getGraph: vi.fn(), getHealth: vi.fn(), listRuns: vi.fn(),
   getRun: vi.fn(), createRun: vi.fn(), getCatalog: vi.fn(), getSources: vi.fn(), getArtifact: vi.fn(), streamUrl: (id: string) => `/api/runs/${id}/stream`,
+  signIn: vi.fn(), signOut: vi.fn(), getGatewayOverview: vi.fn(), getGatewayAudit: vi.fn(), getGatewayTools: vi.fn(), callGatewayTool: vi.fn(),
 }));
 vi.mock("@/components/graph/ExecutionGraph", () => ({ ExecutionGraph: () => <div>Execution graph</div> }));
 vi.mock("@/components/ActivityFeed", () => ({ ActivityFeed: () => null }));
@@ -20,7 +22,7 @@ class FakeSource {
   static instances: FakeSource[] = [];
   onmessage: ((message: { data: string }) => void) | null = null;
   close = vi.fn();
-  constructor(public url: string) { FakeSource.instances.push(this); }
+  constructor(public url: string, public init?: EventSourceInit) { FakeSource.instances.push(this); }
   terminal() {
     this.onmessage?.({ data: JSON.stringify({ seq: 1, event_id: "evt_0001", run_id: b.run_id, event_type: "run_failed", status: "error", timestamp: "2026-01-01T12:01:00Z", data: {} }) });
   }
@@ -273,5 +275,62 @@ describe("views and deep links", () => {
     fireEvent.click(await screen.findByText("example one"));
     await waitFor(() => expect(api.createRun).toHaveBeenCalledWith("analytics", undefined, "example one", "pg_fixture"));
     expect(api.createRun).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("operator session and MCP origin (ANALYTICS-006)", () => {
+  it("a 401 opens Sign in; the token is posted once, the field cleared, and the app reloads with the cookie", async () => {
+    window.history.replaceState(null, "", "/");
+    vi.mocked(api.getGraph).mockImplementationOnce(async () => {
+      await null; // like fetch: the 401 arrives after the commit (the shell has subscribed by then)
+      reportUnauthorized("token_expired");
+      throw new UnauthorizedError("token_expired", "/api/graph");
+    });
+    vi.mocked(api.signIn).mockResolvedValueOnce("unauthenticated").mockResolvedValueOnce("operator_only").mockResolvedValueOnce(null);
+    render(<ControlPlane />);
+    expect(await screen.findByRole("dialog", { name: "Sign in" })).toBeTruthy();
+    expect(screen.getByText(/session or token expired/)).toBeTruthy();
+    expect(screen.queryByText(/Cannot reach the API/)).toBeNull();
+    const field = screen.getByLabelText("Operator token") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText(/Token not accepted/)).toBeTruthy();
+    expect(field.value).toBe("");
+    fireEvent.change(field, { target: { value: "agent-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText(/That is an agent token/)).toBeTruthy();
+    fireEvent.change(field, { target: { value: "s3cret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.signIn).toHaveBeenLastCalledWith("s3cret");
+    expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
+    await waitFor(() => expect(api.getGraph).toHaveBeenCalledTimes(2)); // remounted: every read redone with the session
+  });
+
+  it("Sign out ends the session and shows Sign in", async () => {
+    vi.mocked(api.signOut).mockResolvedValue(undefined);
+    render(<ControlPlane />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("dialog", { name: "Sign in" })).toBeTruthy();
+    expect(api.signOut).toHaveBeenCalledOnce();
+  });
+
+  it("the stream is opened with credentials; an MCP run shows its origin and links to its audit, which links back", async () => {
+    const m: RunInfo = { ...a, run_id: "run_20260104_120000_mc01", origin: { channel: "mcp", principal: "bot_z", client: "cli", tool: "tool_z", call_id: "call_z", correlation_id: "corr_z" } };
+    vi.mocked(api.getRun).mockResolvedValue(m);
+    vi.mocked(api.getGatewayOverview).mockResolvedValue({});
+    vi.mocked(api.getGatewayAudit).mockResolvedValue([{ call_id: "call_z", principal: "bot_z", tool: "tool_z", decision: "allow", run_id: m.run_id }]);
+    window.history.replaceState(null, "", `?run=${m.run_id}`);
+    render(<ControlPlane />);
+    await waitFor(() => expect(FakeSource.instances).toHaveLength(1));
+    expect(FakeSource.instances[0].init).toEqual({ withCredentials: true });
+    expect(await screen.findByText("Origin: MCP")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Audit" }));
+    expect(await screen.findByRole("heading", { name: "AI Gateway" })).toBeTruthy();
+    expect(window.location.search).toBe(`?view=gateway&run=${m.run_id}`);
+    fireEvent.click(await screen.findByRole("button", { name: m.run_id }));
+    await waitFor(() => expect(window.location.search).toBe(`?run=${m.run_id}`)); // back in the run's own view
+    expect(api.createRun).not.toHaveBeenCalled();
   });
 });

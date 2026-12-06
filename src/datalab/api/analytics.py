@@ -40,7 +40,11 @@ def get_sources(request: Request) -> list[dict]:
 @router.get("/catalog")
 def get_catalog(request: Request, source: str = sources.DEFAULT) -> dict:
     settings = request.app.state.runs.settings
-    source = _source(settings, source)
+    return source_catalog(settings, _source(settings, source))
+
+
+def source_catalog(settings, source: str) -> dict:
+    """Catalog of an available source (also used by the gateway's describe_resource)."""
     if source == "pg_commerce":
         return _commerce_catalog(settings)
     if source == "uc_commerce":

@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from datalab.config import Settings
+from datalab.gateway.core import issue
 from datalab.schemas.event import EventType
 from datalab.schemas.problem import ProblemConfig
 from datalab.schemas.run import RunInfo
@@ -17,6 +18,27 @@ from datalab.services.run_store import RunStore
 def settings(tmp_path) -> Settings:
     """No LLM, no pacing delays, isolated workspace."""
     return Settings(workspace_dir=tmp_path / "workspace", llm_mode="off", handoff_delay=0, demo_delay=0)
+
+
+def gateway_token(settings: Settings, principal: str = "operator") -> str:
+    """A principal token in the test's own gateway state (reused if already issued, so live clients keep working).
+    Settings that still point at the repo's real state dir are moved next to their workspace first."""
+    if settings.gateway_state_dir == Settings().gateway_state_dir:
+        settings.gateway_state_dir = settings.workspace_dir.parent / "gateway-state"
+    path = settings.gateway_state_dir / "tokens" / f"{principal}.token"
+    if not path.is_file():
+        issue(settings.gateway_state_dir, principal)
+    return path.read_text(encoding="utf-8")
+
+
+def operator_client(settings: Settings, principal: str = "operator", **kwargs):
+    """TestClient for create_app(settings), authenticated as `principal` (bearer). Not entered."""
+    from fastapi.testclient import TestClient
+
+    from datalab.api.app import create_app  # lazy: importing the app module loads the root .env
+
+    token = gateway_token(settings, principal)
+    return TestClient(create_app(settings), headers={"Authorization": f"Bearer {token}"}, **kwargs)
 
 
 @pytest.fixture

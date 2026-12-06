@@ -323,14 +323,13 @@ def test_mutation_cancel_one_order_changes_the_answer(ask):
 # ---------- AC12 API end to end ----------
 
 def test_api_commerce_run_catalog_and_preview(tmp_path):
-    from fastapi.testclient import TestClient
+    from conftest import operator_client
 
-    from datalab.api.app import create_app
     from datalab.config import Settings
 
     settings = Settings(workspace_dir=tmp_path / "ws", llm_mode="off", handoff_delay=0, demo_delay=0,
                         commerce_dsn=SecretStr(TEST_DSN))
-    with TestClient(create_app(settings)) as client:
+    with operator_client(settings) as client:
         info = client.post("/api/runs", json={"mode": "analytics", "source": "pg_commerce",
                                               "question": "Receita por categoria em novembro de 2026"}).json()
         deadline = time.time() + 60

@@ -22,12 +22,24 @@ if ($LASTEXITCODE -ne 0) { throw "analytics database did not start (is Docker ru
 # Unity Catalog source (optional): only if it was initialised (infra/unity-catalog/.env + .state from uc_admin.py).
 # Starts UC, object storage, STS emulation, the token issuer and the isolated uc-runtime; the API holds no UC token.
 if ((Test-Path infra/unity-catalog/.env) -and (Test-Path infra/unity-catalog/.state/conf/server.properties)) {
+  # ANALYTICS-006 C7: the runtime's client-credential hash must exist as a FILE before compose mounts it
+  # (otherwise Docker creates a directory there and the runtime refuses everyone).
+  if (-not (Test-Path infra/unity-catalog/.state/runtime-client.sha256 -PathType Leaf)) {
+    & "$root\.venv\Scripts\python.exe" infra/unity-catalog/uc_admin.py runtime-client
+  }
   docker compose -f infra/unity-catalog/docker-compose.yml --env-file infra/unity-catalog/.env up -d --wait
   if ($LASTEXITCODE -ne 0) { Write-Warning "Unity Catalog stack did not become healthy: uc_commerce will show unavailable" }
 }
 
+# DataLab AI Gateway (ANALYTICS-006): every /api/* call needs a principal. Tokens are issued once (git-ignored).
+if (-not (Test-Path infra/gateway/.state/principals.json)) {
+  & "$root\.venv\Scripts\python.exe" scripts/gateway_admin.py issue
+  if ($LASTEXITCODE -ne 0) { throw "gateway token issuance failed" }
+}
+
 $ui = "http://127.0.0.1:$UiPort"
-$env:DATALAB_CORS_ORIGINS = "$ui,http://localhost:$UiPort"
+# Only the 127.0.0.1 origin: the operator session cookie is SameSite=Strict, so open the UI at 127.0.0.1 (not localhost)
+$env:DATALAB_CORS_ORIGINS = "$ui"
 Start-Process -FilePath "$root\.venv\Scripts\python.exe" -WorkingDirectory $root `
   -ArgumentList '-m', 'uvicorn', 'datalab.api.app:app', '--host', '127.0.0.1', '--port', "$ApiPort"
 
@@ -45,5 +57,6 @@ if ($SkipBuild) {
 }
 Start-Process -FilePath "npm.cmd" -ArgumentList 'run', 'start', '--', '-H', '127.0.0.1', '-p', "$UiPort"
 Write-Host "Open $ui  (API http://127.0.0.1:$ApiPort)"
+Write-Host "Sign in with the operator token in infra\gateway\.state\tokens\operator.token (paste it; it is not shown)"
 
 } finally { Pop-Location }

@@ -272,3 +272,33 @@ Base commit `913c6a5`. README.md must not change.
 - Next action: Matheus's acceptance script (final report) → commit. Then, with ≥ 4 GB RAM free (e.g. other projects'
   containers stopped by Matheus): `.venv\Scripts\python.exe -X utf8 scripts\llm_intent_eval.py` to close L01;
   promote an alternative prompt config only if it gains with wrongly-accepted ≤ current.
+
+## ANALYTICS-006 — v0.7 Governed MCP & DataLab AI Gateway (started 06/12/2026 06:40)
+
+Contract: `tasks/ANALYTICS-006.md` (research, architecture, C1–C7, threat model, acceptance frozen first).
+Branch `feat/ai-gateway-mcp` @ `f21dddc` (clean at start) + uncommitted diff. README.md unchanged.
+
+- Architecture: MCP client → stdio → `python -m datalab.gateway.mcp_server` (holds one principal token file) → API
+  `/api/gateway/{tools,call}` = DataLab AI Gateway (`src/datalab/gateway/`: token SHA-256 auth, `configs/gateway/policy.yaml`
+  deny-by-default, jsonschema, rate/concurrency/runs-per-hour limits, per-tool timeout, output guard, JSONL audit) →
+  existing RunService / `sql_analytics` graph (review unchanged). Every `/api/*` needs a principal; legacy routes operator
+  only; UI signs in once (HttpOnly SameSite=Strict cookie; open the UI at 127.0.0.1). `uc-runtime /v1/*` requires the API's
+  service credential (`uc_admin.py runtime-client`; runtime holds only its SHA-256).
+- Tokens: `scripts/gateway_admin.py issue` → `infra/gateway/.state/` (git-ignored). UC test tokens expire in 8 h: re-mint with
+  `uc_admin.py tokens` if `uc_live` 401s (done once this session).
+- Live (06/12 ~07:30–07:50, API :8030 / UI :3030): `mcp_verify.py` 27/27; smokes v0.4 10/10, v0.5 23/23, UC 19/19,
+  AI Gateway 17/17 (screenshots `workspace/evidence/analytics-006/ui/`); Claude Code 2.1.337 and Codex 0.159.2 used the
+  server for real (`claude_code_demo.txt`, `codex_demo.txt`).
+- Frente C (Unity Gateway oficial): BLOCKED (no workspace) — `docs/analytics/UNITY_GATEWAY.md`.
+- Model registry: real states (configured/available/unavailable, verified=false, parser experimental); inference through the
+  gateway NOT implemented: host free RAM ~1.3 GB < 4 GB L01 guard (L01 still PARTIAL).
+- Baseline note: the old "no services" count (914 + 70 skipped) was inflated: `tests/test_api.py` imported the app at module
+  level, which loaded the root `.env` into `os.environ` during collection. Now lazy; a true no-env run skips the DB/UC tests.
+- Fixes after evaluation/review: session bound to token, describe_resource pattern, unauthenticated-audit throttle, empty
+  MCP token, 1 MiB body cap, docs closed, `playground` channel, agent-token sign-in message, start-local safeguards.
+  Flaky test fixed (test-only): `test_g07_*` matched "42" inside random call ids.
+- STATE (06/12/2026 ~08:20): ANALYTICS-006 **READY_FOR_REVIEW** (Unity Gateway BLOCKED; Model Gateway PARTIAL). Final:
+  pytest 1032 with services / 823 + 209 skipped without; vitest 199; lint/tsc/build 0; mcp_verify 27/27; browser 17 + 10 +
+  23 + 19. Results table in `tasks/ANALYTICS-006.md`. Session services :8030/:3030 stopped; Docker stacks left running.
+- Next action (Matheus): acceptance script in the final report → commit. Then: free ≥ 4 GB RAM for L01 / gateway inference;
+  Streamable HTTP + workspace only if Unity Gateway integration is authorized.

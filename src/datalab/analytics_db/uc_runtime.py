@@ -10,6 +10,8 @@ Responses and logs carry no token and no vended credential; vended keys live onl
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -27,10 +29,13 @@ from datalab.analytics_db.executor import AnalyticsDbError
 
 ENDPOINT = os.environ.get("UC_ENDPOINT", "http://uc-server:8080")
 TOKEN_FILE = Path(os.environ.get("UC_TOKEN_FILE", "/run/token/runtime_token"))
+# ANALYTICS-006 C7: SHA-256 of the DataLab API's service token (not a secret); the token itself never enters here
+CLIENT_HASH_FILE = Path(os.environ.get("UC_CLIENT_TOKEN_SHA256_FILE", "/run/client-auth/token.sha256"))
 S3_HOST = f"{uc_engine.BUCKET}.s3.us-east-1.amazonaws.com"
 MAX_BODY = 64 * 1024
 # What this container is allowed to have mounted (everything else is a finding).
-EXPECTED_MOUNTS = {"/app/src", "/run/token", "/etc/ssl/certs/ca-certificates.crt", "/tmp"}
+EXPECTED_MOUNTS = {"/app/src", "/run/token", "/etc/ssl/certs/ca-certificates.crt", "/tmp",
+                   "/run/client-auth/token.sha256"}
 ADMIN_PATHS = ["/home/unitycatalog/etc/conf/token.txt", "/run/keys/idp_private.pem", "/app/infra",
                "/var/run/docker.sock", "/run/docker.sock", "/data"]
 ADMIN_HOSTS = ["sts-shim", "uc-metastore", "uc-idp", "uc-token-minter", "sts-gateway", "rustfs"]
@@ -42,6 +47,17 @@ def _token() -> str | None:
         return TOKEN_FILE.read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
+
+
+def _client_ok(header: str | None) -> bool:
+    """The caller's bearer token hashes to the mounted SHA-256 (constant time). No hash file -> nobody passes."""
+    try:
+        expected = CLIENT_HASH_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    if not expected or not header or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(hashlib.sha256(header[7:].encode()).hexdigest(), expected)
 
 
 def _auth_code(code: str | None, token: str | None) -> str | None:
@@ -232,10 +248,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _unauthenticated(self) -> bool:
+        """C7: /v1/* only for the DataLab API's service credential; answered before any UC/storage work."""
+        if _client_ok(self.headers.get("authorization")):
+            return False
+        self._send(401, {"error": {"code": "auth_failed", "message": "runtime client not authenticated"}})
+        return True
+
     def do_GET(self):  # noqa: N802
         if self.path == "/healthz":
             return self._send(200, {"ok": True})
         if self.path == "/v1/catalog":
+            if self._unauthenticated():
+                return None
             token = _token()
             out = uc_engine.native_catalog(token, ENDPOINT, self_checks(), storage_checks)
             out["error"] = _auth_code(out.get("error"), token)
@@ -251,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(size) if 0 < size <= MAX_BODY else b""
         if self.path != "/v1/query":
             return self._send(404, {"error": {"code": "query_failed", "message": "not found"}})
+        if self._unauthenticated():
+            return None
         if not raw or not (self.headers.get("content-type") or "").startswith("application/json"):
             return self._send(400, {"error": {"code": "query_failed", "message": "bad request"}})
         try:

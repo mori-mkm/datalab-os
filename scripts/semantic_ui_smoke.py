@@ -22,8 +22,8 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
 
+from smoke_auth import sign_in, urlopen  # noqa: E402  operator auth (ANALYTICS-006)
 from playwright.sync_api import Page, sync_playwright
 
 UI = os.environ.get("DATALAB_SMOKE_UI", "http://127.0.0.1:3000")
@@ -154,6 +154,7 @@ def main() -> int:
         browser = p.chromium.launch(channel="msedge")
         for width, height in ((1440, 900), (1366, 768)):
             page = browser.new_page(viewport={"width": width, "height": height}, accept_downloads=True)
+            sign_in(page)
             errors: list[str] = []
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             cases = CASES if width == 1440 else [c for c in CASES if c[0] in

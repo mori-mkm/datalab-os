@@ -11,7 +11,7 @@ from datalab.config import Settings
 from datalab.graphs import organization, sql_analytics
 from datalab.schemas.event import EventType, ExecutionEvent
 from datalab.schemas.problem import DEMO_PROBLEM, ProblemConfig
-from datalab.schemas.run import RunInfo, RunMode
+from datalab.schemas.run import RunInfo, RunMode, RunOrigin
 from datalab.services.context import RunContext
 from datalab.services.event_bus import EventBus
 from datalab.services.run_store import RunStore
@@ -41,6 +41,10 @@ class RunService:
         loaded = self.store.load_run(run_id)
         return None if loaded is None else loaded[1]
 
+    def active(self) -> list[RunInfo]:
+        """Runs this process is executing (waiting/running); used for per-principal concurrency limits."""
+        return [i for i in list(self._runs.values()) if i.status in ("waiting", "running")]
+
     def list_runs(self, limit: int = 50) -> list[RunInfo]:
         """Newest first (run ids sort by creation time): memory runs union disk runs."""
         runs: list[RunInfo] = []
@@ -54,7 +58,7 @@ class RunService:
 
     def create(
         self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None,
-        source: str = "pg_fixture",
+        source: str = "pg_fixture", origin: RunOrigin | dict | None = None,
     ) -> tuple[RunInfo, DataLabState]:
         problem = DEMO_PROBLEM if mode == "demo" else problem
         if mode == "analytics" and not question:
@@ -66,7 +70,7 @@ class RunService:
         if mode == "analytics":
             info = RunInfo(
                 run_id=run_id, mode=mode, project_name="analytics", created_at=datetime.now(timezone.utc),
-                question=question, source=source,
+                question=question, source=source, origin=origin,
             )
             self._runs[run_id] = info
             self.store.save_info(info)
@@ -78,15 +82,16 @@ class RunService:
             project_name=problem.project_name,
             created_at=datetime.now(timezone.utc),
             dataset=Path(dataset).name if dataset else None,
+            origin=origin,
         )
         self._runs[run_id] = info
         self.store.save_info(info)
         return info, new_state(run_id, problem, dataset, mode)
 
     def start(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None,
-              source: str = "pg_fixture") -> RunInfo:
+              source: str = "pg_fixture", origin: RunOrigin | dict | None = None) -> RunInfo:
         """Create a run and execute it in a background thread (API)."""
-        info, state = self.create(mode, problem, question, source)
+        info, state = self.create(mode, problem, question, source, origin)
         threading.Thread(target=self.execute, args=(info.run_id, state), daemon=True, name=info.run_id).start()
         return info
 
