@@ -1,0 +1,37 @@
+# DataLab AI Gateway policy (ANALYTICS-006 C1 / §6). Versioned, no secrets. Deny by default: a principal or tool
+# not listed here is denied. Not changeable through any tool or UI; the API reads it at start-up.
+version: 1
+defaults:
+  limits:
+    calls_per_min: 30          # every tool call, per principal
+    run_analysis_per_min: 10   # run_analysis, per principal
+    concurrent_runs: 2         # active (waiting/running) runs owned by the principal
+    runs_per_hour: 20
+    max_args_bytes: 4096
+    max_rows: 200
+    max_result_bytes: 262144
+    max_wait_s: 20
+principals:
+  operator:
+    kind: operator
+    tools: [discover_sources, list_metrics, describe_resource, run_analysis, get_analysis_status,
+            get_analysis_result, get_analysis_review, list_analyses, export_analysis]
+    sources: [pg_fixture, pg_commerce, uc_commerce]
+    run_scope: all
+    limits: {calls_per_min: 300, run_analysis_per_min: 60, concurrent_runs: 8, runs_per_hour: 200}
+  analyst_agent:
+    kind: agent
+    tools: [discover_sources, list_metrics, describe_resource, run_analysis, get_analysis_status,
+            get_analysis_result, get_analysis_review, list_analyses, export_analysis]
+    sources: [pg_commerce, uc_commerce]
+    run_scope: own
+  catalog_reader:
+    kind: agent
+    tools: [discover_sources, list_metrics, describe_resource]
+    sources: [pg_commerce, uc_commerce]
+    run_scope: none
+  noaccess_agent:
+    kind: agent
+    tools: []
+    sources: []
+    run_scope: none

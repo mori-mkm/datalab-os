@@ -30,3 +30,6 @@ apps/control-plane/next-env.d.ts
 
 # Unity Catalog pilot: generated config, keys and tokens (ANALYTICS-004)
 infra/unity-catalog/.state/
+
+# DataLab AI Gateway: principal tokens and their hashes (ANALYTICS-006)
+infra/gateway/.state/

@@ -18,8 +18,8 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
 
+from smoke_auth import sign_in, urlopen  # noqa: E402  operator auth (ANALYTICS-006)
 from playwright.sync_api import Page, sync_playwright
 
 UI = os.environ.get("DATALAB_SMOKE_UI", "http://127.0.0.1:3000")
@@ -95,6 +95,7 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="msedge")
         page = browser.new_page(viewport={"width": 1400, "height": 1000})
+        sign_in(page)
         for slug, question, expected in CASES:
             page.goto(UI)  # landing = Ask Data with no run selected
             page.get_by_label("Question").wait_for(timeout=10_000)

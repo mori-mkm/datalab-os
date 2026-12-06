@@ -1,6 +1,6 @@
 import type { AnalyticsCatalog, Health } from "@/lib/types";
 
-export const VIEWS = ["ask", "explorer", "analyses", "history", "ops", "governance", "diagnostics"] as const;
+export const VIEWS = ["ask", "explorer", "analyses", "history", "ops", "governance", "gateway", "diagnostics"] as const;
 export type View = (typeof VIEWS)[number];
 export const isView = (value: string | null): value is View => VIEWS.includes(value as View);
 
@@ -15,6 +15,7 @@ const PATHS: Record<View, string> = {
   history: "M8 4v4l3 2M14 8A6 6 0 1 1 8 2a6 6 0 0 1 6 6z",
   ops: "M4 4h3v3H4zm5 5h3v3H9zM7 5.5h2.5V9",
   governance: "M8 2l5 2v4c0 3-2.2 5.2-5 6-2.8-.8-5-3-5-6V4z",
+  gateway: "M2 8h4m4 0h4M6 5h4v6H6z",
   diagnostics: "M2 8h3l2-4 2 8 2-4h3",
 };
 
@@ -41,6 +42,7 @@ const GROUPS: { title: string; items: { id: View; label: string }[] }[] = [
     items: [
       { id: "ops", label: "Agent Execution" },
       { id: "governance", label: "Governance" },
+      { id: "gateway", label: "AI Gateway" },
       { id: "diagnostics", label: "Diagnostics" },
     ],
   },
@@ -60,9 +62,11 @@ interface Props {
   sourceLabel?: string;
   health: Health | null;
   onNavigate: (view: View) => void;
+  /** Ends the operator session; absent = no button. */
+  onSignOut?: () => void;
 }
 
-export function Sidebar({ active, catalog, sourceLabel = "PostgreSQL Demo", health, onNavigate }: Props) {
+export function Sidebar({ active, catalog, sourceLabel = "PostgreSQL Demo", health, onNavigate, onSignOut }: Props) {
   const status = sourceStatus(catalog);
   const profile = catalog && catalog !== "error" ? catalog.profile : null;
   const engine = catalog && catalog !== "error" ? catalog.engine : undefined;
@@ -108,6 +112,7 @@ export function Sidebar({ active, catalog, sourceLabel = "PostgreSQL Demo", heal
       </nav>
       <div className="sidebar__foot">
         <span className={`chip ${health?.llm.available ? "chip--ok" : ""}`}>{llm}</span>
+        {onSignOut && <button className="link small" onClick={onSignOut}>Sign out</button>}
       </div>
     </aside>
   );

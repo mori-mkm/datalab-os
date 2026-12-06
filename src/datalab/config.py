@@ -28,6 +28,10 @@ class Settings(BaseModel):
     # uc_commerce: the isolated uc-runtime container (ANALYTICS-005). This process holds no UC token and no storage
     # credential; it sends validated intents to the runtime on loopback.
     uc_runtime_url: str | None = None
+    uc_runtime_token: SecretStr | None = None  # API -> uc-runtime service token (contract C7); never logged
+    # DataLab AI Gateway (ANALYTICS-006 C1): token hashes + expiry (git-ignored) and the versioned policy file
+    gateway_state_dir: Path = ROOT / "infra" / "gateway" / ".state"
+    gateway_policy: Path = ROOT / "configs" / "gateway" / "policy.yaml"
 
 
 def _load_dotenv(path: Path) -> None:
@@ -54,6 +58,8 @@ def load_settings() -> Settings:
         ("analytics_llm_parser", "DATALAB_ANALYTICS_LLM_PARSER", str),
         ("analytics_parser_model", "DATALAB_ANALYTICS_PARSER_MODEL", str),
         ("uc_runtime_url", "DATALAB_UC_RUNTIME_URL", str),
+        ("gateway_state_dir", "DATALAB_GATEWAY_STATE_DIR", Path),
+        ("gateway_policy", "DATALAB_GATEWAY_POLICY", Path),
     ]:
         if env(name):
             fields[key] = cast(env(name))
@@ -63,4 +69,6 @@ def load_settings() -> Settings:
         fields["analytics_dsn"] = SecretStr(env("DATALAB_ANALYTICS_DSN", ""))
     if env("DATALAB_COMMERCE_DSN"):
         fields["commerce_dsn"] = SecretStr(env("DATALAB_COMMERCE_DSN", ""))
+    if env("DATALAB_UC_RUNTIME_TOKEN"):
+        fields["uc_runtime_token"] = SecretStr(env("DATALAB_UC_RUNTIME_TOKEN", ""))
     return Settings(**fields)

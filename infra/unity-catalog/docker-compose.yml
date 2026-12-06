@@ -144,6 +144,8 @@ services:
       - ./.state/certs/runtime-bundle.pem:/etc/ssl/certs/ca-certificates.crt:ro
       - ../../src:/app/src:ro
       - datalab_uc_runtime_token:/run/token:ro
+      # ANALYTICS-006 C7: SHA-256 of the API's service token (uc_admin.py runtime-client); /v1/* refuse without it
+      - ./.state/runtime-client.sha256:/run/client-auth/token.sha256:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz')"]
       interval: 5s

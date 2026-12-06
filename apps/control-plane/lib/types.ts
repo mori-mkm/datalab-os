@@ -83,6 +83,17 @@ export interface RunInfo {
   analytics_outcome?: string | null;
   /** Analytics source of the run (contract analytics-003 §8); null/absent on older runs = pg_fixture. */
   source?: string | null;
+  /** ANALYTICS-006 C4: who started the run; null/absent = a pre-v0.7 run. */
+  origin?: RunOrigin | null;
+}
+
+export interface RunOrigin {
+  channel: "mcp" | "ui" | string;
+  principal?: string | null;
+  client?: string | null;
+  tool?: string | null;
+  call_id?: string | null;
+  correlation_id?: string | null;
 }
 
 export interface Health {
@@ -285,4 +296,103 @@ export interface AnswerV2 {
   narrative: string;
   limitations: string[];
   truncated: boolean;
+}
+
+// ---------- v0.7 DataLab AI Gateway (contract ANALYTICS-006 C3, C5). Every field optional: absent = "not reported". ----------
+
+export interface JsonSchema {
+  type?: string;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  enum?: unknown[];
+  minimum?: number;
+  maximum?: number;
+  maxLength?: number;
+  description?: string;
+}
+
+export interface GatewayTool {
+  name: string;
+  title?: string;
+  description?: string;
+  input_schema?: JsonSchema;
+  status?: string;
+  operation?: string;
+  sources?: string[];
+  risk?: string;
+  permission?: string;
+  timeout_s?: number;
+  limits?: Record<string, unknown>;
+  version?: string;
+  /** Overview only. */
+  allowed_principals?: string[];
+}
+
+export interface GatewayPrincipal {
+  id: string;
+  kind?: string;
+  auth?: string;
+  tools?: string[];
+  sources?: string[];
+  run_scope?: string;
+  token_state?: string;
+}
+
+/** C3 leaves the server, policy and model shapes open: known fields are named, the rest is shown as served. */
+export type GatewayServer = Record<string, unknown> & { name?: string };
+export type GatewayPolicy = Record<string, unknown>;
+export type ModelProvider = Record<string, unknown> & { models?: Record<string, unknown>[] };
+
+export interface GatewayOverview {
+  stats?: {
+    calls?: number;
+    allowed?: number;
+    denied?: number;
+    errors?: number;
+    p50_ms?: number | null;
+    p95_ms?: number | null;
+    principals_observed?: number | string[];
+  };
+  servers?: GatewayServer[];
+  tools?: GatewayTool[];
+  principals?: GatewayPrincipal[];
+  policies?: GatewayPolicy[];
+  models?: { providers?: ModelProvider[] };
+  unity_gateway?: { state?: string; detail?: string };
+}
+
+/** C5 audit record (arguments are never stored, only a digest). */
+export interface AuditRecord {
+  call_id: string;
+  ts?: string;
+  correlation_id?: string | null;
+  principal?: string | null;
+  client?: string | null;
+  tool?: string | null;
+  source?: string | null;
+  decision?: "allow" | "deny" | string;
+  reason?: string | null;
+  status?: string | null;
+  error_code?: string | null;
+  duration_ms?: number | null;
+  run_id?: string | null;
+  result_rows?: number | null;
+  args_digest?: string | null;
+  suppressed_before?: number;
+  rate_limited_suppressed_before?: number;
+}
+
+/** C3 POST /api/gateway/call envelope. */
+export interface CallEnvelope {
+  call_id: string;
+  correlation_id?: string | null;
+  principal?: string | null;
+  tool?: string;
+  decision: "allow" | "deny" | string;
+  ok: boolean;
+  status?: string;
+  result?: unknown;
+  error?: { code: string; message: string } | null;
+  run_id?: string | null;
+  duration_ms?: number | null;
 }

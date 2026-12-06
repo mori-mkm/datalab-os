@@ -370,5 +370,17 @@ def tokens() -> None:
           "values not printed")
 
 
+def runtime_client() -> None:
+    """ANALYTICS-006 C7: (re)issue the DataLab API's service credential for uc-runtime /v1/*. The API's root .env gets
+    the token; the runtime gets only its SHA-256 (mounted read-only). Restart uc-runtime is not needed: it re-reads the
+    hash file per request. Values not printed."""
+    token = secrets.token_urlsafe(32)
+    STATE.mkdir(exist_ok=True)
+    (STATE / "runtime-client.sha256").write_text(hashlib.sha256(token.encode()).hexdigest() + "\n", encoding="utf-8")
+    _set_env(ENV_ROOT, "DATALAB_UC_RUNTIME_TOKEN", token)
+    print("runtime-client: token -> root .env (DATALAB_UC_RUNTIME_TOKEN); sha256 -> .state/runtime-client.sha256; "
+          "restart the API to pick it up; values not printed")
+
+
 if __name__ == "__main__":
-    {"init": init, "provision": provision, "storage": storage, "tokens": tokens}[sys.argv[1] if len(sys.argv) > 1 else "init"]()
+    {"init": init, "provision": provision, "storage": storage, "tokens": tokens, "runtime-client": runtime_client}[sys.argv[1] if len(sys.argv) > 1 else "init"]()

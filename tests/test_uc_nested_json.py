@@ -4,7 +4,6 @@ ValueError; the host must still answer with a typed error, never HTTP 500."""
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from datalab.analytics_db import uc_engine
 from datalab.config import Settings
@@ -24,10 +23,10 @@ def test_catalog_never_raises_on_deeply_nested_body(deep_runtime):
 
 
 def test_api_catalog_never_500_on_deeply_nested_body(deep_runtime, tmp_path):
-    from datalab.api.app import create_app
+    from conftest import operator_client
 
     s = Settings(workspace_dir=tmp_path / "ws", llm_mode="off", handoff_delay=0, demo_delay=0,
                  uc_runtime_url="http://runtime.test")
-    with TestClient(create_app(s), raise_server_exceptions=False) as client:
+    with operator_client(s, raise_server_exceptions=False) as client:
         r = client.get("/api/analytics/catalog?source=uc_commerce")
     assert r.status_code == 200, r.status_code

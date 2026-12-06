@@ -19,6 +19,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "duckdb>=2.0,<3",
     "deltalake>=1.0,<2",
+    "mcp==2.3.0",  # MCP server (ANALYTICS-006)
+    "jsonschema>=4",  # gateway argument validation (already a dependency of mcp)
 ]
 
 [project.optional-dependencies]

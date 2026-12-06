@@ -55,14 +55,12 @@ def _files(settings, run_id: str) -> set[str]:
 
 @pytest.fixture
 def client_for():
-    from fastapi.testclient import TestClient
-
-    from datalab.api.app import create_app  # lazy: importing the app module loads the root .env
+    from conftest import operator_client
 
     clients = []
 
     def make(settings):
-        c = TestClient(create_app(settings))
+        c = operator_client(settings)
         clients.append(c.__enter__())
         return c
 

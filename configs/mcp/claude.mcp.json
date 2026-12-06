@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "datalab": {
+      "type": "stdio",
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "datalab.gateway.mcp_server"],
+      "env": {
+        "DATALAB_GATEWAY_URL": "http://127.0.0.1:8000",
+        "DATALAB_GATEWAY_TOKEN_FILE": "infra/gateway/.state/tokens/analyst_agent.token"
+      }
+    }
+  }
+}
