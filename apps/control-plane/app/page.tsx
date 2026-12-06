@@ -20,7 +20,9 @@ import { DataExplorer } from "@/components/workspace/DataExplorer";
 import { RunList } from "@/components/workspace/RunList";
 import { Governance } from "@/components/ops/Governance";
 import { Diagnostics } from "@/components/ops/Diagnostics";
-import { API_URL, createRun, getCatalog, getGraph, getHealth, getRun, listRuns, streamUrl } from "@/lib/api";
+import type { SourcesState } from "@/components/workspace/SourcePicker";
+import { askableSource, catalogSource, DEFAULT_SOURCE, sourceLabel } from "@/lib/analytics";
+import { API_URL, createRun, getCatalog, getGraph, getHealth, getRun, getSources, listRuns, streamUrl } from "@/lib/api";
 import { applyEvent, initialView, type RunView } from "@/lib/events";
 import type { ExecutionEvent, GraphMeta, Health, RunInfo, RunMode } from "@/lib/types";
 
@@ -57,7 +59,13 @@ export default function ControlPlane() {
   const [runInfo, setRunInfo] = useState<RunInfo | null>(null); // the static fields (project, dataset) for the open run
   const [tab, setTab] = useState<TabId>("execution"); // Execution is today's unchanged default view
   const [page, setPage] = useState<View | null>(null); // null until the URL (and its run) has been read
-  const [catalog, setCatalog] = useState<CatalogState>(null);
+  const [catalog, setCatalog] = useState<CatalogState>(null); // always the selected source's catalog
+  const [sources, setSources] = useState<SourcesState>(null);
+  // Switched by the user, or by opening a run recorded with a listed source; never to a source the server does not list.
+  const [selectedSource, setSelectedSource] = useState(DEFAULT_SOURCE);
+  const sourceRef = useRef(DEFAULT_SOURCE);
+  const sourcesRef = useRef<SourcesState>(null);
+  const runSourceRef = useRef<string | null>(null); // the open run's recorded source, applied once the source list is known
   const source = useRef<EventSource | null>(null);
   const opening = useRef(0); // latest open/start wins over a slower earlier getRun
   const mounted = useRef(false);
@@ -78,12 +86,28 @@ export default function ControlPlane() {
     );
   }, []);
 
+  // Reads the selected source from a ref so this stays stable; a response for a source no longer selected is dropped.
   const refreshCatalog = useCallback(() => {
-    getCatalog().then(
-      (value) => { if (mounted.current) setCatalog(value); },
-      () => { if (mounted.current) setCatalog("error"); },
+    const id = sourceRef.current;
+    getCatalog(id).then(
+      (value) => { if (mounted.current && sourceRef.current === id) setCatalog(value); },
+      () => { if (mounted.current && sourceRef.current === id) setCatalog("error"); },
     );
   }, []);
+
+  const selectSource = useCallback((id: string) => {
+    sourceRef.current = id;
+    setSelectedSource(id);
+    setCatalog(null);
+    refreshCatalog();
+  }, [refreshCatalog]);
+
+  // The open run's source, if the server lists it; otherwise the current selection stays (nothing is claimed).
+  const followRunSource = useCallback(() => {
+    const recorded = runSourceRef.current;
+    const listed = Array.isArray(sourcesRef.current) && sourcesRef.current.some((s) => s.id === recorded);
+    if (recorded && listed && recorded !== sourceRef.current) selectSource(recorded);
+  }, [selectSource]);
 
   // Re-read the data-source status on every view change (the first view is covered by the mount effect).
   const seenPage = useRef<View | null>(null);
@@ -112,12 +136,14 @@ export default function ControlPlane() {
   // Same steps for a page-load restore, a new run and a history pick: reset the view, then replay + follow the stream.
   const show = useCallback(
     (graph: GraphMeta, run: RunInfo | null) => {
+      runSourceRef.current = run?.source ?? null;
+      followRunSource();
       dispatch({ type: "reset", meta: graph, runId: run?.run_id ?? null, mode: run?.mode ?? null });
       setMeta(graph);
       setRunInfo(run);
       if (run) attach(run.run_id);
     },
-    [attach],
+    [attach, followRunSource],
   );
 
   useEffect(() => {
@@ -126,6 +152,10 @@ export default function ControlPlane() {
     const ticket = ++opening.current;
     refreshRuns();
     refreshCatalog();
+    getSources().then(
+      (value) => { if (!cancelled) { sourcesRef.current = value; setSources(value); followRunSource(); } },
+      () => { if (!cancelled) { sourcesRef.current = "error"; setSources("error"); } },
+    );
     const params = new URLSearchParams(window.location.search);
     const urlView = params.get("view");
     const asked = isView(urlView) ? urlView : null;
@@ -157,7 +187,7 @@ export default function ControlPlane() {
       source.current?.close();
       source.current = null;
     };
-  }, [show, refreshRuns, refreshCatalog, graphFor]);
+  }, [show, refreshRuns, refreshCatalog, graphFor, followRunSource]);
 
   useEffect(() => {
     if (view.status !== "running") return;
@@ -170,13 +200,13 @@ export default function ControlPlane() {
     };
   }, [view.status]);
 
-  const start = async (mode: RunMode, config?: string, question?: string) => {
+  const start = async (mode: RunMode, config?: string, question?: string, analyticsSource?: string) => {
     if (!meta) return;
     setBusy(true);
     setSelected(null);
     const ticket = ++opening.current;
     try {
-      const run = await createRun(mode, config, question);
+      const run = await createRun(mode, config, question, analyticsSource);
       if (!mounted.current) return;
       refreshRuns(); // a superseded POST still created a run, so keep history current
       const graph = await graphFor(run.mode);
@@ -226,7 +256,15 @@ export default function ControlPlane() {
     writeUrl("ask", null);
   };
 
-  const ask = (question: string) => start("analytics", undefined, question);
+  // No source = backend default (pg_fixture): only a v0.4 run's "Run again" asks that way. A source the server
+  // reports as reserved or unconfigured is never sent.
+  const ask = (question: string, analyticsSource?: string) => {
+    if (analyticsSource !== undefined && Array.isArray(sources) && sources.some((s) => s.id === analyticsSource) && !askableSource(sources, analyticsSource)) return;
+    return start("analytics", undefined, question, analyticsSource);
+  };
+  const currentSourceLabel = sourceLabel(sources, selectedSource);
+  // Defence in depth: a catalog of another source is never shown under the selected one (it reads as loading).
+  const shown: CatalogState = catalog && catalog !== "error" && catalogSource(catalog) !== selectedSource ? null : catalog;
   const analyticsRun = (runInfo?.mode ?? view.mode) === "analytics";
   const workspace = (content: ReactNode) => (
     <main className="workspace">
@@ -239,7 +277,7 @@ export default function ControlPlane() {
 
   return (
     <div className="shell">
-      <Sidebar active={page} catalog={catalog} health={health} onNavigate={navigate} />
+      <Sidebar active={page} catalog={shown} sourceLabel={currentSourceLabel} health={health} onNavigate={navigate} />
       {page === null && workspace(<div className="muted">Loading…</div>)}
       {page === "ask" &&
         workspace(
@@ -247,7 +285,10 @@ export default function ControlPlane() {
             view={view}
             run={runInfo}
             meta={meta}
-            catalog={catalog}
+            catalog={shown}
+            sources={sources}
+            source={selectedSource}
+            onSource={selectSource}
             runs={runs}
             now={now}
             busy={busy || !health}
@@ -257,7 +298,16 @@ export default function ControlPlane() {
             onNew={closeRun}
           />,
         )}
-      {page === "explorer" && workspace(<DataExplorer key={JSON.stringify(catalog)} catalog={catalog} onRefresh={refreshCatalog} />)}
+      {page === "explorer" && workspace(
+          <DataExplorer
+            key={`${selectedSource}:${JSON.stringify(shown)}`}
+            catalog={shown}
+            onRefresh={refreshCatalog}
+            sources={sources}
+            source={selectedSource}
+            onSource={selectSource}
+          />,
+        )}
       {page === "analyses" &&
         workspace(
           <RunList
@@ -282,8 +332,8 @@ export default function ControlPlane() {
             }}
           />,
         )}
-      {page === "governance" && workspace(<Governance catalog={catalog} />)}
-      {page === "diagnostics" && workspace(<Diagnostics catalog={catalog} onRefreshCatalog={refreshCatalog} />)}
+      {page === "governance" && workspace(<Governance catalog={shown} sourceLabel={currentSourceLabel} />)}
+      {page === "diagnostics" && workspace(<Diagnostics catalog={shown} onRefreshCatalog={refreshCatalog} />)}
       {page === "ops" && (
         <div className="app">
           <RunHeader

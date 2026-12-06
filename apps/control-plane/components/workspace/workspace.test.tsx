@@ -7,8 +7,8 @@ import { RunList } from "./RunList";
 import { Governance } from "@/components/ops/Governance";
 import * as api from "@/lib/api";
 import { applyEvent, initialView } from "@/lib/events";
-import { analyticsCatalog, ev, meta, resetSeq, started } from "@/lib/fixtures";
-import type { AnalyticsCatalog, RunInfo } from "@/lib/types";
+import { analyticsCatalog, analyticsSources, ev, meta, resetSeq, started } from "@/lib/fixtures";
+import type { AnalyticsCatalog, AnalyticsSource, RunInfo } from "@/lib/types";
 
 vi.mock("@/lib/api", () => ({ getArtifact: vi.fn(), getPreview: vi.fn() }));
 afterEach(() => {
@@ -25,7 +25,8 @@ const runs: RunInfo[] = [
   { run_id: "r_demo", mode: "demo", project_name: "demo proj", status: "error", error: "x" },
 ];
 const noop = () => undefined;
-const askProps = { meta, catalog, runs, now: 0, busy: false, onAsk: noop, onOpen: noop, onNavigate: noop, onNew: noop };
+const sources = analyticsSources() as AnalyticsSource[];
+const askProps = { meta, catalog, runs, sources, source: "pg_fixture", onSource: noop, now: 0, busy: false, onAsk: noop, onOpen: noop, onNavigate: noop, onNew: noop };
 
 describe("AskData", () => {
   it("landing: suggestion cards submit; typed question is trimmed; recent analyses open", () => {
@@ -34,10 +35,10 @@ describe("AskData", () => {
     render(<AskData {...askProps} view={initialView(meta)} run={null} onAsk={onAsk} onOpen={onOpen} />);
     expect(screen.getByRole("heading", { name: "What would you like to analyze?" })).toBeTruthy();
     fireEvent.click(screen.getByText("example two"));
-    expect(onAsk).toHaveBeenLastCalledWith("example two");
+    expect(onAsk).toHaveBeenLastCalledWith("example two", "pg_fixture");
     fireEvent.change(screen.getByLabelText("Question"), { target: { value: "  my question  " } });
     fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
-    expect(onAsk).toHaveBeenLastCalledWith("my question");
+    expect(onAsk).toHaveBeenLastCalledWith("my question", "pg_fixture");
     fireEvent.click(screen.getByText("fixture question"));
     expect(onOpen).toHaveBeenCalledWith("r_an");
     expect(screen.getByText("Metric fixture")).toBeTruthy();
@@ -97,7 +98,7 @@ describe("DataExplorer", () => {
     expect(screen.getByText("Used by metric Metric fixture")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText("K9")).toBeTruthy();
-    expect(api.getPreview).toHaveBeenCalledExactlyOnceWith("s.v1");
+    expect(api.getPreview).toHaveBeenCalledExactlyOnceWith("s.v1", undefined); // fixture catalog: today's request
     expect(screen.getByText(/20-row limit · read-only · as/)).toBeTruthy();
   });
 

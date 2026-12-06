@@ -26,3 +26,4 @@ class RunInfo(BaseModel):
     dataset: str | None = None  # file name of the dataset (real runs only)
     question: str | None = None  # analytics runs only
     analytics_outcome: str | None = None  # analytics_answer.outcome of a finished analytics run
+    source: str | None = None  # analytics source id (null on runs created before v0.5)

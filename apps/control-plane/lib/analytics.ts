@@ -1,6 +1,6 @@
 // Pure helpers for the analytics workspace: outcome -> UI state, value formatting, CSV. No I/O.
 // The frontend only formats what the backend computed; it never recomputes a figure or decides a permission.
-import type { AnalyticsAnswer, RunInfo, RunMode, Status } from "./types";
+import type { AnalyticsAnswer, AnalyticsCatalog, AnalyticsSource, RunInfo, RunMode, SemanticCatalog, Status } from "./types";
 
 /** The eight distinct result states of an analytics run. */
 export type AnswerKind =
@@ -157,6 +157,43 @@ export function headline(claims: Claim[], currency?: string): string {
     `Revenue in ${formatMonth(total.subject)} was ${money(total)}${orders ? ` from ${String(orders.value)} completed orders` : ""}.`,
     top ? `Top: ${top.subject.replace(/^\d{4}-\d{2}\s*/, "")}${topRevenue ? ` (${money(topRevenue)})` : ""}.` : "",
   ].filter(Boolean).join(" ");
+}
+
+// ---------- sources (contract analytics-003 §1, §8) ----------
+
+export const FIXTURE_SOURCE = "pg_fixture";
+export const DEFAULT_SOURCE = "pg_commerce";
+
+/** The id to send on POST /api/runs, or null when that source must not be asked (unknown, reserved, not configured). */
+export function askableSource(sources: AnalyticsSource[] | null | "error", id: string): string | null {
+  const found = Array.isArray(sources) ? sources.find((s) => s.id === id) : undefined;
+  return found && found.status === "available" && found.configured ? found.id : null;
+}
+
+export const sourceLabel = (sources: AnalyticsSource[] | null | "error", id: string) =>
+  (Array.isArray(sources) ? sources.find((s) => s.id === id)?.label : undefined) ?? id;
+
+/** The pg_fixture catalog carries no `source` (it is byte-identical to v0.4). */
+export const catalogSource = (catalog: AnalyticsCatalog) => catalog.source ?? FIXTURE_SOURCE;
+
+/** Runs without a source (older runs) and pg_fixture runs keep the v0.4 renderer. */
+export const isSemanticRun = (run: RunInfo | null, answerVersion?: string) =>
+  answerVersion === "answer-v2" || (run?.source ?? FIXTURE_SOURCE) !== FIXTURE_SOURCE;
+
+/** Formats a backend value by its declared unit; text only, never through arithmetic. null = "sem dados". */
+export function formatUnit(value: unknown, unit?: string): string {
+  if (value === null || value === undefined) return "sem dados";
+  if (unit === "BRL") return formatMoney(value, "BRL");
+  if (unit === "pct") return formatPct(value);
+  return typeof value === "string" ? formatMonth(value) : String(value);
+}
+
+// ponytail: a v2 table column is matched to a unit by metric id (plus the delta columns); unknown columns are shown verbatim.
+export function columnUnit(column: string, metric: string | null, metrics?: SemanticCatalog["metrics"]): string | undefined {
+  if (metrics?.[column]) return metrics[column].unit;
+  if (column === "delta_pct") return "pct";
+  if (column === "delta_abs" && metric) return metrics?.[metric]?.unit;
+  return undefined;
 }
 
 // ---------- CSV (RFC 4180 + formula-injection guard) ----------

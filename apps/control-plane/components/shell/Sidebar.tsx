@@ -56,13 +56,16 @@ export function sourceStatus(catalog: CatalogState): { label: string; tone: "ok"
 interface Props {
   active: View | null;
   catalog: CatalogState;
+  /** Label of the selected analytics source; the v0.4 name when absent. */
+  sourceLabel?: string;
   health: Health | null;
   onNavigate: (view: View) => void;
 }
 
-export function Sidebar({ active, catalog, health, onNavigate }: Props) {
+export function Sidebar({ active, catalog, sourceLabel = "PostgreSQL Demo", health, onNavigate }: Props) {
   const status = sourceStatus(catalog);
   const profile = catalog && catalog !== "error" ? catalog.profile : null;
+  const engine = catalog && catalog !== "error" ? catalog.engine : undefined;
   const llm = health?.llm.available ? `Ollama · ${health.llm.model}` : health ? "LLM off · deterministic text" : "Backend unreachable";
   return (
     <aside className="sidebar">
@@ -89,15 +92,15 @@ export function Sidebar({ active, catalog, health, onNavigate }: Props) {
         ))}
         <div className="nav__group">
           <div className="nav__title">Data sources</div>
-          <button className="source-card" onClick={() => onNavigate("explorer")} aria-label={`PostgreSQL Demo: ${status.label}`}>
+          <button className="source-card" onClick={() => onNavigate("explorer")} aria-label={`${sourceLabel}: ${status.label}`}>
             <span className="source-card__head">
               <span className={`dot dot--${status.tone}`} aria-hidden />
-              PostgreSQL Demo
+              {sourceLabel}
             </span>
             <span className="source-card__status">{status.label}</span>
             {profile && (
               <span className="source-card__meta">
-                Profile {profile.id} · Scope {profile.scope} · Read-only
+                {engine ? <>Principal {profile.role} · Engine {engine.name}</> : <>Profile {profile.id}</>} · Scope {profile.scope} · Read-only
               </span>
             )}
           </button>

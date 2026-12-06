@@ -69,6 +69,9 @@ def api(path: str):
 
 
 def ask(page: Page, question: str) -> str:
+    # v0.5 made pg_commerce the default source; these v0.4 oracle cases are about the frozen fixture.
+    page.get_by_label("Data source").select_option("pg_fixture")
+    page.wait_for_timeout(800)  # catalog of the selected source
     page.get_by_label("Question").fill(question)
     before = parse_qs(urlparse(page.url).query).get("run", [None])[0]
     page.get_by_role("button", name="Analyze", exact=True).click()

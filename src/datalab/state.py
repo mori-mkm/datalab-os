@@ -42,6 +42,7 @@ class DataLabState(TypedDict, total=False):
 
     # analytics mode (graphs/sql_analytics.py); rows are bounded by the executor's 200-row limit
     question: str
+    source: str  # analytics source id (analytics_db.sources); never changes during a run
     analytics_intent: dict[str, Any]
     analytics_query: dict[str, Any]
     analytics_answer: dict[str, Any]
@@ -75,12 +76,13 @@ def new_state(run_id: str, problem: ProblemConfig, dataset_path: str, mode: RunM
     )
 
 
-def new_analytics_state(run_id: str, question: str) -> DataLabState:
+def new_analytics_state(run_id: str, question: str, source: str = "pg_fixture") -> DataLabState:
     return DataLabState(
         run_id=run_id,
         project_name="analytics",
         mode="analytics",
         question=question,
+        source=source,
         current_phase="created",
         status="waiting",
         analytics_intent={},

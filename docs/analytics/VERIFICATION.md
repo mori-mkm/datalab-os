@@ -75,6 +75,38 @@ $env:DATALAB_SMOKE_UI = "http://127.0.0.1:3010"; $env:DATALAB_SMOKE_API = "http:
 Saída: `workspace/evidence/analytics-002/ui_*.png` e `ui_smoke.json`. O smoke compara cada valor de tabela e de
 gráfico com o artefato da API, na forma exibida (`300.00` → `R$ 300,00`, `2026-10` → `outubro de 2026`).
 
+### 1.3 Smokes v0.5 e testes Unity Catalog (ANALYTICS-003/004)
+
+```powershell
+$env:DATALAB_SMOKE_UI = "http://127.0.0.1:3030"; $env:DATALAB_SMOKE_API = "http://127.0.0.1:8030"
+.\.venv\Scripts\python.exe scripts\semantic_ui_smoke.py     # 23 casos, inclui download CSV real; exit 0
+.\.venv\Scripts\python.exe scripts\analytics_ui_smoke.py     # v0.4: agora escolhe pg_fixture explicitamente
+python infra/unity-catalog/uc_admin.py tokens                   # se o UC responder 401 (tokens de 8 h); valores não impressos
+.\.venv\Scripts\python.exe -m pytest -q -m uc_live            # testes contra o UC real (pulam sem DATALAB_UC_RUNTIME_URL + infra/unity-catalog/.env)
+```
+
+Resultados de 05/12/2026: pytest com todos os serviços 775 passed (exit 0); vitest 167; lint/tsc/build exit 0;
+smokes 23/23 e 10/10.
+
+### 1.4 Storage governado e runtime isolado (ANALYTICS-005)
+
+```powershell
+# subir/recriar a stack UC (portas só em 127.0.0.1; não apaga volumes)
+docker compose -f infra\unity-catalog\docker-compose.yml --env-file infra\unity-catalog\.env up -d --wait
+.\.venv\Scripts\python.exe -m pytest -q tests\test_uc_live.py         # G01–G10 a partir do runtime real (15)
+.\.venv\Scripts\python.exe -m pytest -q tests\test_uc_engine.py tests\test_uc_nested_json.py tests\test_uc_auth_expired.py
+$env:DATALAB_SMOKE_UI = "http://127.0.0.1:3030"; $env:DATALAB_SMOKE_API = "http://127.0.0.1:8030"
+.\.venv\Scripts\python.exe scripts\uc_ui_smoke.py                     # UC no navegador, 1440x900 e 1366x768
+.\.venv\Scripts\python.exe scripts\uc_credential_expiry_probe.py      # G07: ~1 h (credencial vendida expira)
+.\.venv\Scripts\python.exe -X utf8 scripts\llm_intent_eval.py         # L01: exige >= 4 GB de RAM livre
+```
+
+G11/G12 (fail-closed) são verificados parando apenas `datalab-uc-sts-gateway-1` e depois `datalab-uc-uc-server-1`
+e perguntando via API (ver `workspace/evidence/analytics-005/g11-g12/live.log`); religar e conferir `healthy`.
+
+Resultados de 06/12/2026: pytest com serviços 984 passed, sem serviços 914 passed + 70 skipped (exit 0); vitest 183;
+lint/tsc/build exit 0; navegador UC 19/19, v0.5 23/23, v0.4 10/10.
+
 ## 2. Oracle de aceitação: fixture fixa
 
 A fixture abaixo é propositalmente pequena e exclusivamente sintética, separada de qualquer seed volumoso opcional. Uma linha equivale a um pedido; receita = soma do valor líquido dos pedidos concluídos no período, em BRL. Datas de início inclusivas e fim exclusivas; não contar cancelados. A fixture pode usar IDs arbitrários, mas não alterar valores esperados sem aprovação humana.

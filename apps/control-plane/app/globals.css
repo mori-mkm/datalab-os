@@ -899,6 +899,52 @@ ul.plain {
   color: var(--rejected);
   border-color: color-mix(in srgb, var(--rejected) 50%, transparent);
 }
+.pill--strong {
+  color: var(--surface);
+  background: var(--completed);
+  border-color: var(--completed);
+}
+.pill--exp {
+  color: var(--accent);
+  border-style: dashed;
+  border-color: var(--accent);
+}
+.gov-path {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: stage;
+}
+.gov-path__stage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.gov-path__stage--gap,
+.card--gap {
+  border-color: color-mix(in srgb, var(--error) 60%, transparent);
+  border-left: 3px solid var(--error);
+}
+.gov-breakdown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gov-path__name {
+  font-weight: 600;
+}
+.gov-path__name::before {
+  counter-increment: stage;
+  content: counter(stage) ". ";
+  color: var(--muted);
+}
 .banner {
   padding: 10px 16px;
   font-size: 13px;
@@ -1071,6 +1117,14 @@ ul.plain {
   fill: var(--muted);
 }
 .chart__bar {
+  fill: var(--accent);
+}
+.chart__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.chart__dot {
   fill: var(--accent);
 }
 .chart__bar--neg {

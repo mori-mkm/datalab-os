@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,6 +20,20 @@ log = logging.getLogger(__name__)
 
 RUN_ID = re.compile(r"run_\d{8}_\d{6}_[0-9a-f]{4}", re.ASCII)  # use with fullmatch: blocks path traversal
 INTERRUPTED = "interrupted: the server stopped before the run finished"
+
+
+def _shared(fn):
+    """Windows: os.replace and a concurrent open of run.json fail with PermissionError (sharing violation) while
+    the other side holds the file. That is transient; retry briefly instead of losing a write or 404-ing a read."""
+    for attempt in range(10):
+        try:
+            return fn()
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+
+
 _ENDED: dict[EventType, Status] = {
     EventType.run_completed: "completed",
     EventType.run_rejected: "rejected",
@@ -38,7 +53,7 @@ class RunStore:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name("run.json.tmp")
             tmp.write_text(info.model_dump_json(), encoding="utf-8")
-            os.replace(tmp, path)
+            _shared(lambda: os.replace(tmp, path))
         except Exception as exc:
             log.warning("could not persist run.json of %s: %s", info.run_id, exc)
 
@@ -74,7 +89,7 @@ class RunStore:
         if not RUN_ID.fullmatch(run_id):
             return None
         try:
-            info = RunInfo.model_validate_json((self.root / run_id / "run.json").read_bytes())
+            info = RunInfo.model_validate_json(_shared((self.root / run_id / "run.json").read_bytes))
         except (OSError, ValueError):
             return None
         return info if info.run_id == run_id else None

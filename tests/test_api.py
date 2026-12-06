@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from datalab.api.app import create_app
 from datalab.schemas.event import ExecutionEvent
+from datalab.services.run_store import RunStore
 
 
 @pytest.fixture
@@ -89,11 +90,13 @@ def test_sse_resumes_after_last_event_id(client):
 
 
 def _wait_disk_terminal(settings, run_id):
-    path = settings.workspace_dir / run_id / "run.json"
+    # Read through RunStore (tolerates the Windows sharing violation while run.json is being replaced);
+    # a raw read_text here was the source of the intermittent PermissionError.
+    store = RunStore(settings.workspace_dir)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        info = json.loads(path.read_text("utf-8"))
-        if info["status"] in ("completed", "rejected", "error"):
+        info = store._read_info(run_id)
+        if info is not None and info.status in ("completed", "rejected", "error"):
             return
         time.sleep(0.01)
     pytest.fail("terminal summary was not persisted")

@@ -53,7 +53,8 @@ class RunService:
         return runs
 
     def create(
-        self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None
+        self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None,
+        source: str = "pg_fixture",
     ) -> tuple[RunInfo, DataLabState]:
         problem = DEMO_PROBLEM if mode == "demo" else problem
         if mode == "analytics" and not question:
@@ -64,11 +65,12 @@ class RunService:
         (self.settings.workspace_dir / run_id).mkdir(parents=True, exist_ok=True)
         if mode == "analytics":
             info = RunInfo(
-                run_id=run_id, mode=mode, project_name="analytics", created_at=datetime.now(timezone.utc), question=question
+                run_id=run_id, mode=mode, project_name="analytics", created_at=datetime.now(timezone.utc),
+                question=question, source=source,
             )
             self._runs[run_id] = info
             self.store.save_info(info)
-            return info, new_analytics_state(run_id, question)
+            return info, new_analytics_state(run_id, question, source)
         dataset = "" if mode == "demo" else str(problem.resolved_dataset(self.settings.root))
         info = RunInfo(
             run_id=run_id,
@@ -81,15 +83,17 @@ class RunService:
         self.store.save_info(info)
         return info, new_state(run_id, problem, dataset, mode)
 
-    def start(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None) -> RunInfo:
+    def start(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None,
+              source: str = "pg_fixture") -> RunInfo:
         """Create a run and execute it in a background thread (API)."""
-        info, state = self.create(mode, problem, question)
+        info, state = self.create(mode, problem, question, source)
         threading.Thread(target=self.execute, args=(info.run_id, state), daemon=True, name=info.run_id).start()
         return info
 
-    def run_sync(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None) -> RunInfo:
+    def run_sync(self, mode: RunMode, problem: ProblemConfig | None = None, question: str | None = None,
+                 source: str = "pg_fixture") -> RunInfo:
         """Create a run and execute it in the calling thread (CLI / tests)."""
-        info, state = self.create(mode, problem, question)
+        info, state = self.create(mode, problem, question, source)
         self.execute(info.run_id, state)
         return info
 

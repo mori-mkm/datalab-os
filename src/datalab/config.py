@@ -22,6 +22,12 @@ class Settings(BaseModel):
     demo_delay: float = 0.5  # seconds per step of the demo workflow (12 agents run in a demo)
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
     analytics_dsn: SecretStr | None = None  # runtime role only; admin credentials never reach this process
+    commerce_dsn: SecretStr | None = None  # pg_commerce source: commerce analyst role only
+    analytics_llm_parser: Literal["off", "auto"] = "off"  # Ollama fallback for unrecognized analytics questions
+    analytics_parser_model: str = "qwen3:4b"
+    # uc_commerce: the isolated uc-runtime container (ANALYTICS-005). This process holds no UC token and no storage
+    # credential; it sends validated intents to the runtime on loopback.
+    uc_runtime_url: str | None = None
 
 
 def _load_dotenv(path: Path) -> None:
@@ -45,6 +51,9 @@ def load_settings() -> Settings:
         ("ollama_model", "DATALAB_OLLAMA_MODEL", str),
         ("handoff_delay", "DATALAB_HANDOFF_DELAY", float),
         ("demo_delay", "DATALAB_DEMO_DELAY", float),
+        ("analytics_llm_parser", "DATALAB_ANALYTICS_LLM_PARSER", str),
+        ("analytics_parser_model", "DATALAB_ANALYTICS_PARSER_MODEL", str),
+        ("uc_runtime_url", "DATALAB_UC_RUNTIME_URL", str),
     ]:
         if env(name):
             fields[key] = cast(env(name))
@@ -52,4 +61,6 @@ def load_settings() -> Settings:
         fields["cors_origins"] = [o.strip() for o in env("DATALAB_CORS_ORIGINS", "").split(",") if o.strip()]
     if env("DATALAB_ANALYTICS_DSN"):
         fields["analytics_dsn"] = SecretStr(env("DATALAB_ANALYTICS_DSN", ""))
+    if env("DATALAB_COMMERCE_DSN"):
+        fields["commerce_dsn"] = SecretStr(env("DATALAB_COMMERCE_DSN", ""))
     return Settings(**fields)

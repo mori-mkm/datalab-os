@@ -7,6 +7,7 @@ AnalyticsDbError with fixed, sanitized messages (no DSN, password, host or serve
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import date
 from decimal import Decimal
@@ -18,6 +19,20 @@ PROFILE = {
     "scope": "region = 'SP'",
     "excluded": ["crm.customers.tax_id"],
     "resources": ["analytics_sp.orders_sp", "analytics_sp.products"],
+}
+COMMERCE_PROFILE = {
+    "id": "commerce_analyst",
+    "role": "datalab_commerce_analyst",
+    "scope": "region IN ('SP','MG','PR','RS')",
+    "excluded": ["commerce.customers.tax_id"],
+    "resources": ["analytics_commerce.orders", "analytics_commerce.order_items", "analytics_commerce.products",
+                  "analytics_commerce.customers"],
+}
+# Per profile id: the schema the role may read and the base tables it must NOT be able to read.
+_GUARD = {
+    "demo_sp": ("analytics_sp", ["sales.orders", "sales.products", "crm.customers"]),
+    "commerce_analyst": ("analytics_commerce", ["commerce.orders", "commerce.order_items", "commerce.products",
+                                                "commerce.customers"]),
 }
 
 TEMPLATES: dict[str, str] = {
@@ -37,29 +52,30 @@ SOURCES = {
     "revenue_by_product": ["analytics_sp.orders_sp", "analytics_sp.products"],
 }
 
-ErrorCode = Literal["unavailable", "timeout", "unsafe_role", "query_failed", "not_configured"]
+ErrorCode = Literal["unavailable", "timeout", "unsafe_role", "query_failed", "not_configured", "access_denied",
+                    "auth_failed", "auth_expired"]
 
-# Fails closed if the role is privileged or can read any base table directly.
+# Fails closed if the role is not the profile's role, is privileged, or can read any base table directly.
 # By oid: resolving 'sales.orders' by name would itself need USAGE on schema sales.
-# A missing base table counts as unsafe too (wrong database).
+# A missing base table counts as unsafe too (wrong database): the count must match the profile's list.
+_BASE = (
+    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname || '.' || c.relname = ANY(%(base)s)"
+)
 _ROLE_CHECK = (
-    "SELECT current_user, r.rolsuper OR r.rolbypassrls OR ("
-    " SELECT count(*) <> 3 OR bool_or(has_table_privilege(c.oid, 'SELECT'))"
-    " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-    " WHERE (n.nspname, c.relname) IN (('sales', 'orders'), ('sales', 'products'), ('crm', 'customers')))"
+    "SELECT current_user, current_user <> %(role)s OR r.rolsuper OR r.rolbypassrls OR ("
+    f" SELECT count(*) <> cardinality(%(base)s::text[]) OR bool_or(has_table_privilege(c.oid, 'SELECT')) {_BASE})"
     " FROM pg_roles r WHERE r.rolname = current_user"
 )
 _DISCOVER = (
     "SELECT table_schema || '.' || table_name, column_name, data_type FROM information_schema.columns"
-    " WHERE table_schema = 'analytics_sp' ORDER BY table_name, ordinal_position"
+    " WHERE table_schema = %(schema)s ORDER BY table_name, ordinal_position"
 )
 # Live observation of the session the catalog was read in (same base tables, by oid, as _ROLE_CHECK).
 _OBSERVE = (
     "SELECT current_user, current_setting('transaction_read_only'), current_setting('statement_timeout'),"
     " r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, ("
-    " SELECT count(*) FILTER (WHERE has_table_privilege(c.oid, 'SELECT'))"
-    " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-    " WHERE (n.nspname, c.relname) IN (('sales', 'orders'), ('sales', 'products'), ('crm', 'customers')))"
+    f" SELECT count(*) FILTER (WHERE has_table_privilege(c.oid, 'SELECT')) {_BASE})"
     " FROM pg_roles r WHERE r.rolname = current_user"
 )
 # Data Explorer previews: the key is the only client input; SQL is fixed. LIMIT 21 = 20 shown + truncation probe.
@@ -73,12 +89,24 @@ PREVIEWS: dict[str, str] = {
         "SELECT product_id, product_code, name FROM analytics_sp.products ORDER BY product_code, product_id LIMIT 21"
     ),
 }
+COMMERCE_PREVIEWS: dict[str, str] = {  # customers is not previewed
+    "analytics_commerce.orders": (
+        "SELECT order_id, order_date, customer_id, region, status FROM analytics_commerce.orders"
+        " ORDER BY order_date, order_id LIMIT 21"
+    ),
+    "analytics_commerce.order_items": (
+        "SELECT order_id, line_no, sku, quantity, unit_price, net_line_amount FROM analytics_commerce.order_items"
+        " ORDER BY order_id, line_no LIMIT 21"
+    ),
+    "analytics_commerce.products": "SELECT sku, name, category FROM analytics_commerce.products ORDER BY sku LIMIT 21",
+}
 
 
 class AnalyticsDbError(Exception):
     def __init__(self, code: ErrorCode, message: str):
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.message = message
 
 
 def _validate(template_id: str, params: dict[str, date], limit: int, timeout_ms: int) -> None:
@@ -103,8 +131,10 @@ def _json(value: Any) -> Any:
     return value
 
 
-def _session(dsn: str, timeout_ms: int, fn):
-    """Connect, BEGIN READ ONLY, SET LOCAL statement_timeout, check the role, then run fn(cursor, user)."""
+def _session(dsn: str, timeout_ms: int, fn, profile: dict = PROFILE):
+    """Connect, BEGIN READ ONLY, SET LOCAL statement_timeout, check the role against `profile`, then run
+    fn(cursor, user)."""
+    guard = {"role": profile["role"], "base": _GUARD[profile["id"]][1]}
     import psycopg
     from psycopg import errors
 
@@ -117,7 +147,7 @@ def _session(dsn: str, timeout_ms: int, fn):
             conn.read_only = True
             with conn.cursor() as cur:
                 cur.execute("SELECT set_config('statement_timeout', %s, true)", [f"{timeout_ms}ms"])
-                row = cur.execute(_ROLE_CHECK).fetchone()
+                row = cur.execute(_ROLE_CHECK, guard).fetchone()
                 if row is None or row[1]:
                     raise AnalyticsDbError("unsafe_role", "connected role is not the restricted analytics role")
                 result = fn(cur, row[0])
@@ -131,7 +161,7 @@ def _session(dsn: str, timeout_ms: int, fn):
         raise AnalyticsDbError("query_failed", "analytics query failed") from None
 
 
-def _execute(dsn: str, query: str, params: dict, *, limit: int, timeout_ms: int) -> dict:
+def _execute(dsn: str, query: str, params: dict, *, limit: int, timeout_ms: int, profile: dict = PROFILE) -> dict:
     """Internal: run a trusted query string. Only TEMPLATES, PREVIEWS (and tests) reach this; never exposed publicly."""
 
     def work(cur, user):
@@ -149,7 +179,33 @@ def _execute(dsn: str, query: str, params: dict, *, limit: int, timeout_ms: int)
             "duration_ms": duration_ms,
         }
 
-    return _session(dsn, timeout_ms, work)
+    return _session(dsn, timeout_ms, work, profile)
+
+
+def _run(dsn: str, profile: dict, sql: str, params: dict, *, limit: int = 200, timeout_ms: int = 5000) -> dict:
+    """Package-private: run builder/verification SQL (module-level fragments only) as `profile`'s role."""
+    if profile["id"] not in _GUARD:
+        raise ValueError("unknown profile")
+    if type(limit) is not int or limit < 1 or type(timeout_ms) is not int or timeout_ms < 1:
+        raise ValueError("limit and timeout_ms must be positive integers")
+    return _execute(dsn, sql, params, limit=limit, timeout_ms=timeout_ms, profile=profile)
+
+
+def _run_all(dsn: str, profile: dict, queries: list[dict]) -> dict:
+    """Run [{purpose, sql, params, limit?}] (builder or verification output) and return the artifact body
+    {profile, current_user, queries: [{purpose, sql, params, sources, columns, rows, row_count, truncated,
+    duration_ms}]}. A mix of session users is reported as-is (the review's identity check fails on it)."""
+    records, users = [], set()
+    for q in queries:
+        result = _run(dsn, profile, q["sql"], q["params"], limit=q.get("limit", 200))
+        users.add(result.pop("current_user"))
+        records.append({"purpose": q["purpose"], "sql": q["sql"], "params": json_params(q["params"]),
+                        "sources": sorted(set(re.findall(r"analytics_commerce\.\w+", q["sql"]))), **result})
+    return {"profile": profile, "current_user": ",".join(sorted(users)), "queries": records}
+
+
+def json_params(params: dict) -> dict:
+    return {k: [_json(x) for x in v] if isinstance(v, list) else _json(v) for k, v in params.items()}
 
 
 def run_template(dsn: str, template_id: str, params: dict[str, date], *, limit: int = 200,
@@ -166,9 +222,9 @@ def run_template(dsn: str, template_id: str, params: dict[str, date], *, limit: 
     }
 
 
-def _resources(cur) -> list[dict]:
+def _resources(cur, profile: dict = PROFILE) -> list[dict]:
     resources: dict[str, list[dict]] = {}
-    for table, column, dtype in cur.execute(_DISCOVER).fetchall():
+    for table, column, dtype in cur.execute(_DISCOVER, {"schema": _GUARD[profile["id"]][0]}).fetchall():
         resources.setdefault(table, []).append({"name": column, "type": dtype})
     return [{"name": name, "columns": cols} for name, cols in resources.items()]
 
@@ -179,26 +235,38 @@ def discover(dsn: str) -> list[dict]:
 
 def catalog(dsn: str) -> dict:
     """Resources plus what the same restricted session observed about itself (role flags, privileges, settings)."""
+    return _catalog(dsn, PROFILE)
+
+
+def _catalog(dsn: str, profile: dict) -> dict:
+    base = _GUARD[profile["id"]][1]
 
     def work(cur, _user):
-        resources = _resources(cur)
-        user, read_only, timeout, sup, bypass, createrole, createdb, readable = cur.execute(_OBSERVE).fetchone()
+        resources = _resources(cur, profile)
+        user, read_only, timeout, sup, bypass, createrole, createdb, readable = cur.execute(
+            _OBSERVE, {"base": base}).fetchone()
         enforcement = [
             {"id": "not_superuser", "passed": not sup, "detail": f"rolsuper = {str(sup).lower()}"},
             {"id": "no_bypassrls", "passed": not bypass, "detail": f"rolbypassrls = {str(bypass).lower()}"},
             {"id": "no_createrole", "passed": not createrole, "detail": f"rolcreaterole = {str(createrole).lower()}"},
             {"id": "no_createdb", "passed": not createdb, "detail": f"rolcreatedb = {str(createdb).lower()}"},
             {"id": "no_base_table_select", "passed": readable == 0,
-             "detail": f"SELECT on {readable} of 3 base tables (sales.orders, sales.products, crm.customers)"},
+             "detail": f"SELECT on {readable} of {len(base)} base tables ({', '.join(base)})"},
             {"id": "read_only_session", "passed": read_only == "on", "detail": f"transaction_read_only = {read_only} (set by the executor per transaction, not a grant)"},
         ]
         observed = {"current_user": user, "read_only": read_only == "on", "statement_timeout": timeout}
         return {"resources": resources, "observed": observed, "enforcement": enforcement}
 
-    return _session(dsn, 5000, work)
+    return _session(dsn, 5000, work, profile)
 
 
 def preview(dsn: str, resource: str) -> dict:
     """First rows of an allowlisted view. `resource` is only a dict key; unknown keys raise before any I/O."""
     sql = PREVIEWS[resource]
     return {"resource": resource, "sql": sql, **_execute(dsn, sql, {}, limit=PREVIEW_LIMIT, timeout_ms=5000)}
+
+
+def _preview_commerce(dsn: str, resource: str) -> dict:
+    sql = COMMERCE_PREVIEWS[resource]
+    return {"resource": resource, "sql": sql, **_execute(dsn, sql, {}, limit=PREVIEW_LIMIT, timeout_ms=5000,
+                                                          profile=COMMERCE_PROFILE)}

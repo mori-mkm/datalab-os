@@ -1,5 +1,6 @@
 <#
-Starts the whole local stack: analytics PostgreSQL (Docker), the API and the Control Plane (production build).
+Starts the whole local stack: analytics PostgreSQL (Docker), the Unity Catalog stack when initialised (Docker),
+the API and the Control Plane (production build).
 
     .\scripts\start-local.ps1                         # API :8000, UI :3000 -> open http://127.0.0.1:3000
     .\scripts\start-local.ps1 -ApiPort 8010 -UiPort 3010   # side by side with another instance
@@ -17,6 +18,13 @@ try {
 
 docker compose -f infra/analytics-db/docker-compose.yml up -d --wait
 if ($LASTEXITCODE -ne 0) { throw "analytics database did not start (is Docker running?)" }
+
+# Unity Catalog source (optional): only if it was initialised (infra/unity-catalog/.env + .state from uc_admin.py).
+# Starts UC, object storage, STS emulation, the token issuer and the isolated uc-runtime; the API holds no UC token.
+if ((Test-Path infra/unity-catalog/.env) -and (Test-Path infra/unity-catalog/.state/conf/server.properties)) {
+  docker compose -f infra/unity-catalog/docker-compose.yml --env-file infra/unity-catalog/.env up -d --wait
+  if ($LASTEXITCODE -ne 0) { Write-Warning "Unity Catalog stack did not become healthy: uc_commerce will show unavailable" }
+}
 
 $ui = "http://127.0.0.1:$UiPort"
 $env:DATALAB_CORS_ORIGINS = "$ui,http://localhost:$UiPort"

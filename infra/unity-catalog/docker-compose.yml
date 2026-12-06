@@ -1,0 +1,181 @@
+# Unity Catalog OSS + governed object storage (ANALYTICS-004 pilot, ANALYTICS-005 storage/runtime isolation).
+# Generated config/keys live in ./.state (git-ignored): `python infra/unity-catalog/uc_admin.py init`.
+#
+# Trust zones (threat model: the host user is the Docker operator and is NOT protected against):
+#   admin    uc-server (admin token, storage master keys), uc-metastore, uc-idp, rustfs, sts-shim, sts-gateway
+#   issuer   uc-token-minter: holds the IdP signing key, writes ONLY the runtime UC token to a shared volume
+#   runtime  uc-runtime: runtime UC token (read-only volume) + vended, per-table, short-lived storage credentials
+# Networks: the runtime sees only uc-server and the read-only s3-gateway (uc-data). The STS shim, which does not verify callers'
+# signatures, the metastore and the issuer live on uc-internal only. Storage has no host port.
+name: datalab-uc
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  uc-metastore:            # UC's own metadata DB (not the business data source)
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: unitycatalog
+      POSTGRES_USER: uc_metastore
+      POSTGRES_PASSWORD: ${UC_METASTORE_PASSWORD:?run uc_admin.py init first}
+    volumes:
+      - datalab_uc_metastore:/var/lib/postgresql/data
+    networks: [uc-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uc_metastore -d unitycatalog"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  uc-idp:                  # static OIDC discovery + JWKS (public keys only); signing key stays with the minter/admin
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    volumes:
+      - ./.state/idp:/www:ro
+    networks: [uc-internal]
+
+  rustfs:                  # S3-compatible object store; root keys only here, in the STS shim and in uc-server
+    image: rustfs/rustfs:1.0.1
+    env_file: [./.state/storage/rustfs.env]
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_SERVER_DOMAINS: s3.us-east-1.amazonaws.com,s3.amazonaws.com
+    volumes:
+      - datalab_uc_objects:/data
+    networks: [uc-internal]  # the runtime reaches storage only through s3-gateway (read-only)
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:9000/ || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  sts-shim:                # upstream UC docs shim (sts_shim.py): expands UC's session-policy wildcards for RustFS
+    image: python:3.13-alpine
+    init: true
+    command: ["python", "/sts_shim.py"]
+    env_file: [./.state/storage/rustfs.env]
+    environment:
+      STS_UPSTREAM: http://rustfs:9000
+      AWS_REGION: us-east-1
+    volumes:
+      - ./sts_shim.py:/sts_shim.py:ro
+    depends_on:
+      rustfs: {condition: service_healthy}
+    networks: [uc-internal]
+
+  sts-gateway:             # TLS on the emulated AWS STS hostnames (local CA), uc-internal only
+    image: envoyproxy/envoy:v1.38.0
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ./.state/certs:/certs:ro
+    depends_on: [sts-shim]
+    networks:
+      uc-internal:
+        aliases: [sts.amazonaws.com, sts.us-east-1.amazonaws.com]
+
+  s3-gateway:              # TLS on the emulated s3.*.amazonaws.com hostnames -> RustFS; uc-data only, S3 API only
+    image: envoyproxy/envoy:v1.38.0
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./envoy-s3.yaml:/etc/envoy/envoy.yaml:ro
+      - ./.state/certs/leaf.pem:/certs/leaf.pem:ro
+      - ./.state/certs/leaf-key.pem:/certs/leaf-key.pem:ro
+    depends_on:
+      rustfs: {condition: service_healthy}
+    networks:
+      uc-internal: {}         # upstream: rustfs
+      uc-data:
+        aliases: [s3.amazonaws.com, s3.us-east-1.amazonaws.com, datalab-lake.s3.amazonaws.com,
+                  datalab-lake.s3.us-east-1.amazonaws.com]
+
+  uc-server:
+    image: unitycatalog/unitycatalog:v0.7.0
+    depends_on:
+      uc-metastore: {condition: service_healthy}
+      uc-idp: {condition: service_started}
+      sts-gateway: {condition: service_started}
+    environment:
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./.state/conf:/home/unitycatalog/etc/conf
+      - ./.state/certs:/certs:ro
+    networks: [uc-internal, uc-data, uc-edge]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/2.1/unity-catalog/catalogs 2>&1 | grep -q 401 || wget -q -O /dev/null http://127.0.0.1:8080/api/2.1/unity-catalog/catalogs"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  uc-token-minter:         # identity issuance: signs a 5-min id_token for the RUNTIME principal only, exchanges it
+    image: datalab-uc-tools:0.1
+    <<: *hardening
+    read_only: true
+    command: ["python", "/app/minter.py"]
+    environment:
+      UC_ENDPOINT: http://uc-server:8080
+    volumes:
+      - ./minter.py:/app/minter.py:ro
+      - ./.state/keys/idp_private.pem:/run/keys/idp_private.pem:ro
+      - ./.state/idp/jwks.json:/run/keys/jwks.json:ro
+      - datalab_uc_runtime_token:/run/token
+    user: "10001"
+    depends_on:
+      uc-server: {condition: service_healthy}
+    networks: [uc-internal]
+
+  uc-runtime:              # the only DataLab process holding UC/storage credentials; builder SQL only
+    image: datalab-uc-tools:0.1
+    <<: *hardening
+    read_only: true
+    tmpfs: [/tmp]
+    command: ["python", "-m", "datalab.analytics_db.uc_runtime"]
+    environment:
+      UC_ENDPOINT: http://uc-server:8080
+      UC_TOKEN_FILE: /run/token/runtime_token
+    volumes:
+      # system CA bundle + the local CA of the emulated S3 hostnames (public certificates only)
+      - ./.state/certs/runtime-bundle.pem:/etc/ssl/certs/ca-certificates.crt:ro
+      - ../../src:/app/src:ro
+      - datalab_uc_runtime_token:/run/token:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      uc-token-minter: {condition: service_started}
+    networks: [uc-data]       # internal only: no egress, no route to the host (published via runtime-gateway)
+
+  runtime-gateway:         # publishes the runtime API on 127.0.0.1; holds no secret, forwards only to uc-runtime
+    image: envoyproxy/envoy:v1.38.0
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./envoy-rt.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "127.0.0.1:18090:8090"
+    depends_on:
+      uc-runtime: {condition: service_healthy}
+    networks: [uc-data, rt-edge]
+
+networks:
+  uc-internal:
+    internal: true         # metastore / issuer / STS / server-internal traffic, no outbound
+  uc-data:
+    internal: true         # runtime <-> uc-server REST and runtime <-> rustfs S3, no outbound
+  uc-edge: {}              # only to publish the UC REST port on 127.0.0.1 (admin tool, tests)
+  rt-edge: {}              # only runtime-gateway: publishes the runtime port on 127.0.0.1 (the DataLab API calls it)
+
+volumes:
+  datalab_uc_metastore:
+    name: datalab_uc_metastore
+  datalab_uc_objects:
+    name: datalab_uc_objects
+  datalab_uc_runtime_token:
+    name: datalab_uc_runtime_token

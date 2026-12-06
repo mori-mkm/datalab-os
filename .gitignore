@@ -27,3 +27,6 @@ apps/control-plane/next-env.d.ts
 .claude/handoffs/
 .claude/worktrees/
 .claude/settings.local.json
+
+# Unity Catalog pilot: generated config, keys and tokens (ANALYTICS-004)
+infra/unity-catalog/.state/

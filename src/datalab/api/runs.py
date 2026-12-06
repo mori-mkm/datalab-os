@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
+from datalab.analytics_db import sources
 from datalab.api.events import event_stream, replay_stream
 from datalab.schemas.event import EventType, ExecutionEvent
 from datalab.schemas.problem import load_problem
@@ -23,6 +24,7 @@ class RunRequest(BaseModel):
     mode: RunMode = "demo"
     config: str = "problem.example"  # name of a file in configs/ (without .yaml); real mode only
     question: str | None = None  # analytics mode only; parsed inside the graph so refusals stay traceable runs
+    source: str | None = None  # analytics mode only: a source id from /api/analytics/sources (default pg_fixture)
 
 
 def _service(request: Request) -> RunService:
@@ -44,7 +46,12 @@ def create_run(body: RunRequest, request: Request) -> RunInfo:
         question = (body.question or "").strip()
         if not 1 <= len(question) <= 500:
             raise HTTPException(422, "question must have 1 to 500 characters")
-        return service.start("analytics", question=question)
+        source = sources.DEFAULT if body.source is None else body.source  # "" is not "absent": 422
+        if source not in sources.SOURCES:
+            raise HTTPException(422, "unknown source")
+        if sources.status(service.settings, source) == "reserved":
+            raise HTTPException(422, "source reserved")
+        return service.start("analytics", question=question, source=source)
     if body.mode == "real":
         if not re.fullmatch(r"[\w.-]+", body.config):
             raise HTTPException(422, "invalid config name")

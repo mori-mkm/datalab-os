@@ -1,0 +1,51 @@
+# S3 gateway (ANALYTICS-005): TLS on the emulated s3.*.amazonaws.com path-style hostnames (local CA) -> RustFS.
+# On uc-data only, so the runtime engine reaches object storage through the AWS hostnames the vended credentials
+# name. Only the S3 API: no STS route (the STS shim is unreachable from this network).
+static_resources:
+  listeners:
+    - name: emulated_s3
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 443 }
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_certificates:
+                  - certificate_chain: { filename: /certs/leaf.pem }
+                    private_key: { filename: /certs/leaf-key.pem }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: emulated_s3
+                route_config:
+                  name: s3
+                  virtual_hosts:
+                    - name: rustfs
+                      domains: ["*"]  # S3-only listener: every name it holds is an S3 name
+                      routes:
+                        # Read-only edge: the runtime only reads. Writes and STS calls (POST /) never reach RustFS
+                        # through this gateway (storage policies refuse them too; this is defence in depth).
+                        - match:
+                            prefix: "/"
+                            headers: [{ name: ":method", string_match: { safe_regex: { regex: "GET|HEAD" } } }]
+                          route: { cluster: rustfs, timeout: 0s }
+                        - match: { prefix: "/" }
+                          direct_response: { status: 403, body: { inline_string: "read-only gateway" } }
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: rustfs
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: rustfs
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: rustfs, port_value: 9000 }
