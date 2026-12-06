@@ -239,3 +239,36 @@ Credenciais locais aleatórias, git-ignored: `.env` (somente DSNs do papel runti
 - Next action (Matheus): validate with the scripts in the final report, approve the §4(b) literals, commit (v0.5 and v0.6
   can be separate commits). Next technical step: object storage with UC-vended credentials (MinIO/S3) to close B09
   storage; a separate OS user or secret store for the admin credentials; the L4 copy.
+
+## ANALYTICS-005 — v0.6.1 governed storage, runtime isolation, local LLM (started 05/12/2026 22:40)
+
+Contract: `tasks/ANALYTICS-005.md` (G01–G12, E01, T01, A01, U01, L01, R01, R02; frozen before implementation).
+Base commit `913c6a5`. README.md must not change.
+
+- Architecture now (all in compose project `datalab-uc`, `infra/unity-catalog/`):
+  - `rustfs` (S3, volume `datalab_uc_objects`, no host port, uc-internal only) + `sts-shim` (copied from the UC 0.7.0
+    docs env) + `sts-gateway` (Envoy TLS for sts.*.amazonaws.com, uc-internal) + `s3-gateway` (Envoy TLS for the s3
+    hostnames, **GET/HEAD only**, the runtime's only path to storage). Local CA in `.state/certs` (re-issued once with
+    keyUsage; old sets kept in `.state/certs-backup/`).
+  - `uc-server` vends AssumeRole credentials scoped per table + operation (authorization enabled).
+  - `uc-token-minter`: holds the IdP key, renews ONLY the runtime UC token (4 h) into volume `datalab_uc_runtime_token`.
+  - `uc-runtime` (image `datalab-uc-tools:0.1`, uid 10001, read-only, cap_drop ALL, **uc-data only: no egress, no host
+    route**) published on 127.0.0.1:18090 by `runtime-gateway` (Envoy, no secret). The only DataLab process with a UC
+    token. Rebuilds SQL from a re-validated intent; DuckDB `unity_catalog`+`delta` ATTACH (native).
+  - The API holds no UC token: root `.env` has only `DATALAB_UC_RUNTIME_URL`. Test tokens: `infra/unity-catalog/.env`.
+  - Snapshot copied byte-for-byte into `s3://datalab-lake/` (`uc_admin.py storage`); tables re-registered at s3://.
+- State (06/12/2026 03:20): G01–G12, E01, T01, A01, R02 PASS live (table + evidence in `tasks/ANALYTICS-005.md`
+  Results). Evaluator: no CRITICAL/HIGH; F1 egress, F2 PG text while UC catalog loads, F3 nested JSON 500, F4
+  `auth_expired`, Note 2 sidebar on deep-linked UC run → all fixed and re-verified. L01 PARTIAL (no live model run:
+  free RAM < 4 GB guard; eval set + harness ready: `scripts/llm_intent_eval.py`).
+- Checks after fixes: pytest with services 984 passed / without 914 passed + 70 skipped (15 uc_live + 55 DB-marked),
+  vitest 183, lint 0, tsc 0, build 0, browser UC 19/19 + v0.5 23/23 + v0.4 10/10 (all exit 0).
+- Reviewer: APPROVE_WITH_NOTES (no blocking finding); notes fixed (engine_native measured via real ATTACH,
+  storage_write_denied wording, task Results, FEATURE_MAP token config, uc_admin formatting); GET AssumeRole via the
+  gateway probed → 403. Final re-runs: UC unit 165, uc_live 15/15, UC browser 19/19.
+- STATE (06/12/2026 03:45): ANALYTICS-005 **READY_FOR_REVIEW** (L01 PARTIAL). ANALYTICS-004 B03/B09 resolved as written
+  → may leave PARTIAL on Matheus's acceptance. Commerce oracle literals still pending his approval. Nothing committed.
+- Session test services (API :8030, UI :3030) stopped. `datalab-uc` stack left running (dedicated to this project).
+- Next action: Matheus's acceptance script (final report) → commit. Then, with ≥ 4 GB RAM free (e.g. other projects'
+  containers stopped by Matheus): `.venv\Scripts\python.exe -X utf8 scripts\llm_intent_eval.py` to close L01;
+  promote an alternative prompt config only if it gains with wrongly-accepted ≤ current.

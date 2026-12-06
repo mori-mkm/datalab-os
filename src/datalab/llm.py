@@ -22,9 +22,10 @@ class OllamaClient:
             return False
         return any(m.get("name") == self.model for m in tags.get("models", []))
 
-    def generate(self, prompt: str, *, json_format: bool = False) -> str:
+    def generate(self, prompt: str, *, json_format: bool | dict = False) -> str:
         """`json_format=True` (analytics parser only) asks Ollama for a JSON object, without a reasoning trace,
-        with room for the whole object; the default keeps head_ds/report behaviour unchanged."""
+        with room for the whole object; a dict is sent as a JSON Schema (Ollama structured outputs). The default
+        keeps head_ds/report behaviour unchanged."""
         payload = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
@@ -34,7 +35,7 @@ class OllamaClient:
         }
         if json_format:
             payload["messages"][0]["content"] = f"/no_think\n{prompt}"
-            payload["format"] = "json"
+            payload["format"] = "json" if json_format is True else json_format
             payload["options"] = {"temperature": 0, "num_predict": 1024}
         response = httpx.post(f"{self.url}/api/chat", json=payload, timeout=self.timeout)
         response.raise_for_status()

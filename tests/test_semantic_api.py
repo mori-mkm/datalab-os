@@ -57,7 +57,7 @@ def test_sources_registry_public_view(client_for, settings):
          "configured": False},
         {"id": "pg_commerce", "label": "PostgreSQL commerce (semântico)", "status": "available",
          "engine": "semantic-v1", "configured": True},
-        {"id": "uc_commerce", "label": "Unity Catalog commerce (v0.6)", "status": "reserved",
+        {"id": "uc_commerce", "label": "Unity Catalog commerce", "status": "reserved",
          "engine": "unity-catalog", "configured": False},
     ]
     text = json.dumps(body)

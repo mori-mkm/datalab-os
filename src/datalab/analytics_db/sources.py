@@ -15,14 +15,14 @@ SOURCES: dict[str, dict] = {
     "pg_commerce": {"label": "PostgreSQL commerce (semântico)", "status": "available", "engine": "semantic-v1",
                     "setting": "commerce_dsn", "profile": COMMERCE_PROFILE},
     # status is computed by `status()`: available iff UC endpoint and runtime token are set (contract C2)
-    "uc_commerce": {"label": "Unity Catalog commerce (v0.6)", "status": "reserved", "engine": "unity-catalog",
+    "uc_commerce": {"label": "Unity Catalog commerce", "status": "reserved", "engine": "unity-catalog",
                     "setting": None, "profile": UC_PROFILE},
 }
 DEFAULT = "pg_fixture"
 
 
 def _uc_configured(settings: Settings) -> bool:
-    return bool(getattr(settings, "uc_endpoint", None) and getattr(settings, "uc_token", None))
+    return bool(getattr(settings, "uc_runtime_url", None))
 
 
 def configured(settings: Settings, sid: str) -> bool:
@@ -33,7 +33,7 @@ def configured(settings: Settings, sid: str) -> bool:
 
 
 def status(settings: Settings, sid: str) -> str:
-    """Registry status of a known source; `uc_commerce` is reserved until UC endpoint and token are set."""
+    """Registry status of a known source; `uc_commerce` is reserved until the UC runtime URL is set."""
     if sid == "uc_commerce":
         return "available" if _uc_configured(settings) else "reserved"
     return SOURCES[sid]["status"]

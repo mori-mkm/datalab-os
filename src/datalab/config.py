@@ -25,9 +25,9 @@ class Settings(BaseModel):
     commerce_dsn: SecretStr | None = None  # pg_commerce source: commerce analyst role only
     analytics_llm_parser: Literal["off", "auto"] = "off"  # Ollama fallback for unrecognized analytics questions
     analytics_parser_model: str = "qwen3:4b"
-    uc_endpoint: str | None = None  # uc_commerce: local Unity Catalog base URL
-    uc_token: SecretStr | None = None  # uc_commerce: runtime principal's token only (never an admin token)
-    uc_snapshot_root: Path = ROOT / "workspace" / "uc" / "delta"  # Delta files UC may point DuckDB at
+    # uc_commerce: the isolated uc-runtime container (ANALYTICS-005). This process holds no UC token and no storage
+    # credential; it sends validated intents to the runtime on loopback.
+    uc_runtime_url: str | None = None
 
 
 def _load_dotenv(path: Path) -> None:
@@ -53,8 +53,7 @@ def load_settings() -> Settings:
         ("demo_delay", "DATALAB_DEMO_DELAY", float),
         ("analytics_llm_parser", "DATALAB_ANALYTICS_LLM_PARSER", str),
         ("analytics_parser_model", "DATALAB_ANALYTICS_PARSER_MODEL", str),
-        ("uc_endpoint", "DATALAB_UC_ENDPOINT", str),
-        ("uc_snapshot_root", "DATALAB_UC_SNAPSHOT_ROOT", Path),
+        ("uc_runtime_url", "DATALAB_UC_RUNTIME_URL", str),
     ]:
         if env(name):
             fields[key] = cast(env(name))
@@ -64,6 +63,4 @@ def load_settings() -> Settings:
         fields["analytics_dsn"] = SecretStr(env("DATALAB_ANALYTICS_DSN", ""))
     if env("DATALAB_COMMERCE_DSN"):
         fields["commerce_dsn"] = SecretStr(env("DATALAB_COMMERCE_DSN", ""))
-    if env("DATALAB_UC_TOKEN"):
-        fields["uc_token"] = SecretStr(env("DATALAB_UC_TOKEN", ""))
     return Settings(**fields)

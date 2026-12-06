@@ -382,7 +382,7 @@ def review(intent: dict, query: dict, answer: dict, verification: dict) -> dict[
 
     def uc_provenance() -> bool:
         """UC only: every executed record names the UC tables its SQL read, all inside the runtime's grants, with an
-        allowed UC decision per table (GET 200, READ credentials 200, location inside the snapshot root) and the
+        allowed UC decision per table (GET 200, READ credentials 200, vended credential scoped to the table's location) and the
         snapshot it read (export date + one fingerprint per table)."""
         records = query["queries"] + verification["queries"]
 

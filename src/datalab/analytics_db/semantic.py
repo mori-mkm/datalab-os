@@ -94,7 +94,7 @@ LIMITATION = {
              "excluídos. Totais e participações são dentro das regiões autorizadas.",
     "scope_uc": "Escopo: snapshot Delta estático registrado no Unity Catalog (exportado das views autorizadas: regiões SP, "
                 "MG, PR, RS; dados sensíveis excluídos), NÃO sincronizado com o PostgreSQL; acesso decidido pelo Unity "
-                "Catalog para o principal de runtime. Totais e participações são dentro das regiões autorizadas.",
+                "Catalog para o principal de runtime e imposto pelo storage (credenciais temporárias por tabela). Totais e participações são dentro das regiões autorizadas.",
     "eligibility": "Somente pedidos concluídos; pedidos cancelados não entram em nenhuma métrica.",
     "period": "Período mensal: do primeiro dia do mês (inclusive) ao primeiro dia do mês seguinte (exclusive).",
     "sample": "Amostra sintética; resultado descritivo, sem inferência ou previsão.",

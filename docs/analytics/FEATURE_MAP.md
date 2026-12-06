@@ -105,7 +105,7 @@ F10 (aba Analytics) foi **substituída** pelo Ask Data (sem duplicação).
 
 Precondições: as de §3 + `datalab_commerce` inicializado (`python -m datalab.analytics_db.bootstrap`, ver
 `docs/analytics/SEMANTICS.md`) e `DATALAB_COMMERCE_DSN`; para v0.6, a stack `infra/unity-catalog` no ar, provisionada
-(`uc_admin.py init|provision`; tokens de 8 h re-emitidos com `uc_admin.py tokens`) e `DATALAB_UC_ENDPOINT`/`DATALAB_UC_TOKEN`.
+(`uc_admin.py init|provision`; tokens de 8 h re-emitidos com `uc_admin.py tokens`) e `DATALAB_UC_RUNTIME_URL` (desde ANALYTICS-005 a API não guarda token do UC; só o container `uc-runtime` o lê, do volume renovado pelo `uc-token-minter`).
 Seletor **Data source** no Ask Data: `pg_commerce` (padrão), `pg_fixture` (v0.4), `uc_commerce` (só quando configurado).
 Evidências: `workspace/evidence/analytics-003/` e `analytics-004/` (git-ignored), 05/12/2026, API :8030 / UI :3030.
 
@@ -117,6 +117,7 @@ Evidências: `workspace/evidence/analytics-003/` e `analytics-004/` (git-ignored
 | F23 | Esclarecimentos e recusas | RJ/BA, "quantas vendas", sem ano, "mês passado", "por que", negação | Cartões distintos, nenhuma cifra | smoke + evaluator (todas as linhas de SEMANTICS §5) | Ollama opcional: o modelo real `qwen3:4b-8k` falha fechado (L1) |
 | F24 | Revisão independente v0.5 | — | Verificação com SQL próprio + re-derivação da pergunta; 39 adulterações rejeitadas | evaluator `VERDICT.md`; testes adversariais | REJECTED na UI demonstrado com run copiada/alterada |
 | F25 | Fonte Unity Catalog (`uc_commerce`) | Escolher a fonte e perguntar | DuckDB lê o snapshot Delta; cada tabela autorizada pelo UC para `datalab-runtime@datalab.local`; sem fallback ao PostgreSQL | ao vivo: receita nov/2026 1.570.594,54 e top 5 APPROVED; evaluator: 5 perguntas = oracle | snapshot estático, **não sincronizado**; extensão `delta` do DuckDB bloqueada → delta-rs + `read_parquet` |
+| F28 | UC v0.6.1: storage governado + runtime isolado (ANALYTICS-005) | Escolher `Unity Catalog commerce` em Ask Data e perguntar; abrir Governance | DuckDB `unity_catalog` (ATTACH nativo) lê `s3://datalab-lake` com credenciais temporárias por tabela vendidas pelo UC, no container `uc-runtime` isolado; API sem token | ao vivo 06/12: receita nov/2026 1.570.594,54 APPROVED; G01–G12 PASS; navegador 19/19; Governance mostra caminho Identity→Authorization→Temporary credential→Engine→Storage com contagem por estado | STS emulado (experimental); credencial vendida não revogável antes de expirar (≤ 1 h); operador do host/Docker fora do modelo de ameaça |
 | F26 | Data Explorer UC | Data Explorer com `uc_commerce` | Catálogo/schemas/tabelas/colunas reais lidos do UC como runtime; sem preview | evaluator: screenshots `analytics-004/evaluator/` | schema restrito invisível ao runtime (correto) |
 | F27 | Governance UC | Governance com `uc_commerce` | 11 linhas com estado real: autorização, principal, grants, restrita negada, escrita negada (verificados); storage e isolamento das credenciais de admin **not enforced**; snapshot observado; row filters/masks e Unity Gateway indisponíveis | ao vivo + evaluator (UC parado → tudo Unavailable, nada verde) | proteção só na API do UC (`file://`); credenciais de admin legíveis pelo mesmo usuário do SO |
 

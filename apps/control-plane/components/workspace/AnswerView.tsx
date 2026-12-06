@@ -193,7 +193,18 @@ function SqlExecuted({ query, title = "SQL executed" }: { query: AnalyticsQuery 
       {query.queries.map((q, i) => (
         <div key={i} className="sql">
           <div className="sql__head">{[q.purpose, "month" in q && q.month, "template_id" in q && q.template_id].filter(Boolean).join(" · ")}</div>
-          <pre>{q.sql}</pre>
+          {"executed_sql" in q && q.executed_sql ? (
+            <>
+              <pre>{q.executed_sql}</pre>
+              <details className="disclosure">
+                <summary>Governed SQL (builder)</summary>
+                <p className="muted small">Built and validated by the governed builder; the engine ran the translation above.</p>
+                <pre>{q.sql}</pre>
+              </details>
+            </>
+          ) : (
+            <pre>{q.sql}</pre>
+          )}
           <div className="muted">
             params {paramText(q.params)} · {q.row_count} rows{q.truncated ? " (truncated)" : ""} · {q.duration_ms} ms
           </div>
@@ -394,17 +405,22 @@ export function AnswerView({ view, run, catalog, sources = null, busy, onAsk, on
     const db = kind === "db_unavailable";
     const unconfigured = /not_configured/.test(error ?? "");
     const denied = /access_denied/.test(error ?? "");
+    // 401: the token, not a grant, was refused. Never worded as an access denial.
+    const authExpired = /auth_expired/.test(error ?? "");
+    const authFailed = !authExpired && /auth_failed/.test(error ?? "");
     const unsafe = /unsafe_role/.test(error ?? "");
     const uc = source === "uc_commerce";
     body = (
       <Card className="state state--bad">
         <h2 className="state__title">
-          {unconfigured ? "Source not configured" : denied ? "Access denied by Unity Catalog" : unsafe ? "Unsafe database role refused" : db ? (uc ? "Unity Catalog unavailable" : "Database unavailable") : "Execution error"}
+          {unconfigured ? "Source not configured" : authExpired ? "Unity Catalog runtime token expired" : authFailed ? "Unity Catalog rejected the runtime token (expired or invalid)" : denied ? "Access denied by Unity Catalog" : unsafe ? "Unsafe database role refused" : db ? (uc ? "Unity Catalog unavailable" : "Database unavailable") : "Execution error"}
         </h2>
         <p className="mono small">{error ?? "Run failed."}</p>
         <p>
           {unconfigured
             ? "This source is not configured on the server. No other source was used instead."
+            : authExpired ? "The token issuer renews it automatically; retry shortly. No other source was used."
+            : authFailed ? "Nothing was read and no other source was used instead. The token is renewed by the issuer (uc-token-minter): retry in a moment; if it persists, run uc_admin.py tokens or check the uc-token-minter container."
             : denied ? "Unity Catalog refused the runtime principal; nothing was read and no other source was used instead."
             : unsafe ? "The connection was not the restricted analytics role, so the executor refused to query (fail closed)."
             : db ? (uc ? "Start the local Unity Catalog stack (infra/unity-catalog), then run the question again. No other source was used instead." : "Start the local analytics database, then run the question again.") : "Inspect the agent execution to see which step failed."}

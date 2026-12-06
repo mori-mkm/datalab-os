@@ -1,0 +1,46 @@
+# STS gateway (ANALYTICS-005), adapted from the Unity Catalog docs environment (uc-docs-env/uc-aws):
+# terminates TLS for the emulated sts.*.amazonaws.com hostnames with a local CA and forwards to the STS shim.
+# Only on the internal network; UC's real AWS SDK code path calls it. No S3 route, no admin listener.
+static_resources:
+  listeners:
+    - name: emulated_sts
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 443 }
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_certificates:
+                  - certificate_chain: { filename: /certs/leaf.pem }
+                    private_key: { filename: /certs/leaf-key.pem }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: emulated_sts
+                route_config:
+                  name: sts
+                  virtual_hosts:
+                    - name: sts-shim
+                      domains: ["sts.amazonaws.com", "sts.amazonaws.com:443", "sts.us-east-1.amazonaws.com",
+                                "sts.us-east-1.amazonaws.com:443"]
+                      routes:
+                        - match: { prefix: "/" }
+                          route: { cluster: sts-shim }
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: sts-shim
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: sts-shim
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: sts-shim, port_value: 8080 }

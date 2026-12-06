@@ -485,24 +485,31 @@ def _from_llm(question: str, rules: dict, llm: Any) -> dict[str, Any]:
         raw = llm.generate(prompt(question), json_format=True)
     except Exception:  # noqa: BLE001 - any client failure means the model is unavailable
         return {**rules, "llm": "unavailable"}
+    return review(question, rules, raw, llm.name)[1]
+
+
+def review(question: str, rules: dict, raw: str, name: str) -> tuple[str, dict[str, Any]]:
+    """The gate every model reply goes through: (stage, result). Stage is where it stopped: `non_json`,
+    `wrong_keys`, `invalid:<validate reason>`, `roundtrip` or `accepted` (also used by scripts/llm_intent_eval.py)."""
     rejected = {**rules, "llm": "rejected"}
     try:  # the whole reply must be one JSON object (an optional ```json fence is tolerated)
         obj = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip()))
     except ValueError:
-        return rejected
+        return "non_json", rejected
     if not isinstance(obj, dict) or set(obj) != set(CONTENT):
-        return rejected
-    proposed = validate({**_cand(question, **obj), "parser": llm.name, "llm": "used"})
+        return "wrong_keys", rejected
+    proposed = validate({**_cand(question, **obj), "parser": name, "llm": "used"})
     if proposed["outcome"] != "supported":
-        return rejected
+        return f"invalid:{proposed['reason']}", rejected
     try:
         suggestion = canonical(proposed)
         again = validate(_rules(suggestion))
     except (KeyError, IndexError, TypeError, ValueError):
-        return rejected
+        return "roundtrip", rejected
     if again["outcome"] != "supported" or any(again[k] != proposed[k] for k in CONTENT):
-        return rejected
-    return refusal(proposed, "clarification_needed", "llm_suggestion", {"field": "question", "options": [suggestion]})
+        return "roundtrip", rejected
+    return "accepted", refusal(proposed, "clarification_needed", "llm_suggestion",
+                               {"field": "question", "options": [suggestion]})
 
 
 def parse(question: str, llm: Any = None, source: str = SOURCE) -> dict[str, Any]:

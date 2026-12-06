@@ -34,5 +34,5 @@ addopts = "--tb=short"
 markers = [
     "analytics_db: needs the local analytics Postgres (skips unless DATALAB_ANALYTICS_TEST_DSN is set)",
     "commerce_db: needs the local commerce Postgres (skips unless DATALAB_COMMERCE_TEST_DSN is set)",
-    "uc_live: needs the live local Unity Catalog (skips unless DATALAB_UC_ENDPOINT and DATALAB_UC_TOKEN are set)",
+    "uc_live: needs the live local Unity Catalog stack (skips unless DATALAB_UC_RUNTIME_URL is set and infra/unity-catalog/.env holds the test tokens)",
 ]

@@ -17,8 +17,8 @@ from typing import Any, Callable
 
 from langgraph.graph import END, START, StateGraph
 
-from datalab.analytics_db import executor, intent as intent_v2, query_builder, semantic_answer, semantic_review
-from datalab.analytics_db import sources, uc_engine, verification
+from datalab.analytics_db import executor, intent as intent_v2, semantic_answer, semantic_review
+from datalab.analytics_db import sources, uc_engine
 from datalab.analytics_db.analysis import build_answer, month_bounds, parse_question, plan, review
 from datalab.graphs.spec import AgentSpec, DepartmentSpec, Unit
 from datalab.graphs.steps import build_department, make_step
@@ -38,14 +38,16 @@ def _commerce(state: DataLabState) -> bool:
     return state.get("source", sources.DEFAULT) in intent_v2.SOURCES
 
 
-def _runner(ctx: RunContext, source: str) -> Callable[[list[dict]], dict]:
-    """The source's executor: PostgreSQL as the commerce role (DSN resolved now, fails closed), or DuckDB+Delta
-    with each table authorized by Unity Catalog, one C6 `agent_status` event per decision. Never another source."""
+def _runner(ctx: RunContext, source: str, intent: dict, kind: str) -> Callable[[list[dict]], dict]:
+    """The source's executor: PostgreSQL as the commerce role (DSN resolved now, fails closed), or the isolated UC
+    runtime (DuckDB unity_catalog, UC-vended credentials), one C6 `agent_status` event per decision. Never another
+    source."""
     if source == "uc_commerce":
         def decided(uc: dict) -> None:
             ctx.emit(EventType.agent_status, f"Unity Catalog {uc['decision']}: {uc['resource']}", status="running",
                      uc=uc)
-        return lambda queries: uc_engine.run_all(ctx.settings, uc_engine.UC_PROFILE, queries, on_decision=decided)
+        return lambda queries: uc_engine.run_all(ctx.settings, uc_engine.UC_PROFILE, queries, on_decision=decided,
+                                                 intent=intent, kind=kind)
     dsn = sources.dsn(ctx.settings, source)
     return lambda queries: executor._run_all(dsn, executor.COMMERCE_PROFILE, queries)
 
@@ -66,11 +68,8 @@ def _commerce_executor(ctx: RunContext, state: DataLabState) -> dict:
         ctx.status(f"No query: the question is {intent['outcome']}")
         return {}
     source = state["source"]
-    run = _runner(ctx, source)
-    queries = query_builder.build(intent)
-    for q in queries:
-        if "limit" in q["params"]:
-            q["limit"] = intent["limit"]  # SQL fetches limit + 1 as the truncation probe
+    run = _runner(ctx, source, intent, "answer")
+    queries = uc_engine.queries_for(intent, "answer")
     ctx.status(f"Running {len(queries)} builder queries as {sources.SOURCES[source]['profile']['role']}")
     query = {"source": source, **run(queries)}
     return {"analytics_query": query, "artifacts": _saved(ctx, "analytics_query.json", query),
@@ -81,7 +80,7 @@ def _commerce_review(ctx: RunContext, state: DataLabState) -> dict:
     intent = state["analytics_intent"]
     ctx.emit(EventType.review_started, "Reviewing the answer with independent verification SQL", status="running")
     source = state["source"]
-    checked = {"source": source, **_runner(ctx, source)(verification.queries(intent))}
+    checked = {"source": source, **_runner(ctx, source, intent, "verify")(uc_engine.queries_for(intent, "verify"))}
     saved = _saved(ctx, "analytics_verification.json", checked)
     result = semantic_review.review(intent, state["analytics_query"], state["analytics_answer"], checked)
     update = _verdict(ctx, result, ["verification", "review"])

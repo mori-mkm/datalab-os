@@ -187,10 +187,19 @@ export const answerV2 = (extra: Record<string, unknown> = {}) => ({
 // ---------- v0.6 Unity Catalog source (contract analytics-004 C3, C5). Made-up names; only shapes and the 9 ids matter. ----------
 export const ucSources = () => analyticsSources().map((s) => (s.id === "uc_commerce" ? { ...s, label: "UC Fixture", status: "available", configured: true } : s));
 
-const GOV: [string, string][] = [
-  ["uc_configured", "configured"], ["uc_authorization", "verified"], ["uc_principal", "verified"], ["uc_grants", "observed"],
-  ["uc_restricted_denied", "verified"], ["uc_write_denied", "not_verified"], ["storage_enforcement", "not_enforced"],
-  ["row_filters_masks", "unavailable"], ["unity_gateway", "unavailable"],
+// Shape of the live analytics-005 catalog (stage + status per row), with made-up ids: no id is special to the UI.
+const GOV: [string, string, string][] = [
+  ["g_authz", "authorization", "verified"], ["g_token", "identity", "configured"], ["g_isolated", "identity", "enforced"],
+  ["g_net", "credential", "enforced"], ["g_principal", "identity", "verified"], ["g_grants", "authorization", "verified"],
+  ["g_denied", "authorization", "verified"], ["g_write", "authorization", "verified"], ["g_scoped", "credential", "verified"],
+  ["g_anon", "storage", "enforced"], ["g_cross", "storage", "enforced"], ["g_restricted", "storage", "enforced"],
+  ["g_put", "storage", "enforced"], ["g_native", "engine", "verified"], ["g_sts", "credential", "experimental"],
+  ["g_revoke", "credential", "not_enforced"], ["g_masks", "engine", "unavailable"], ["g_gateway", "other", "unavailable"],
+  ["g_snapshot", "storage", "configured"],
+];
+// The catalog the backend serves when the runtime is down: a handful of rows, every one `unavailable`.
+const GOV_DOWN: [string, string, string][] = [
+  ["g_runtime", "identity", "unavailable"], ["g_authz", "authorization", "unavailable"], ["g_storage", "storage", "unavailable"], ["g_gateway", "other", "unavailable"],
 ];
 
 export const ucCatalog = (available = true) => ({
@@ -201,8 +210,8 @@ export const ucCatalog = (available = true) => ({
   profile: { id: "p_uc", role: "principal@fixture.test", scope: "zone IN ('Z1')", excluded: ["c.secret"], resources: ["cx.sx.t1", "cx.sx.t2"] },
   resources: available
     ? [
-        { name: "cx.sx.t1", comment: "t1 comment fixture", columns: [{ name: "col_a", type: "DATE" }], preview: false },
-        { name: "cx.sx.t2", comment: null, columns: [{ name: "col_b", type: "DECIMAL(12,2)" }], preview: false },
+        { name: "cx.sx.t1", comment: "t1 comment fixture", columns: [{ name: "col_a", type: "DATE" }], preview: false, storage_location: "s3://lake-fx/sx/t1" },
+        { name: "cx.sx.t2", comment: null, columns: [{ name: "col_b", type: "DECIMAL(12,2)" }], preview: false, storage_location: "s3://lake-fx/sx/t2" },
       ]
     : [],
   observed: available ? { current_user: "principal@fixture.test" } : null,
@@ -210,17 +219,20 @@ export const ucCatalog = (available = true) => ({
   discovered: available
     ? { catalogs: [{ name: "cx", comment: "cx catalog comment" }], schemas: [{ full_name: "cx.sx", comment: "sx schema comment" }] }
     : { catalogs: [], schemas: [] },
-  governance: GOV.map(([id, status]) => ({ id, label: `label ${id}`, status, detail: `detail ${id}` })),
+  governance: (available ? GOV : GOV_DOWN).map(([id, stage, status]) => ({ id, stage, label: `label ${id}`, status, detail: `detail ${id}` })),
+  engine: { name: "engine+fx", native: available ? true : null },
+  snapshot: { exported_at: available ? "2040-05-01T00:00:00+00:00" : null },
 });
 
-export const ucQueryV2 = (purpose = "answer", sql = "SELECT uc_sql") => ({
+export const ucQueryV2 = (purpose = "answer", sql = "SELECT uc_sql", executed = `${sql} /* engine dialect */`) => ({
   ...queryV2(purpose, sql),
   source: "uc_commerce",
   profile: ucCatalog().profile,
   current_user: "principal@fixture.test",
   queries: queryV2(purpose, sql).queries.map((q) => ({
     ...q,
-    engine: "duckdb+delta",
+    executed_sql: executed,
+    engine: "engine+fx",
     uc_tables: ["cx.sx.t1"],
     decision: [{ table: "cx.sx.t1", get_table: 200, credentials: "READ 200", location_ok: true }],
     snapshot: { exported_at: "2040-05-01T00:00:00Z", sha256: { "cx.sx.t1": "abcdef0123456789abcdef" } },

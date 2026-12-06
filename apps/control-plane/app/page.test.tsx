@@ -201,7 +201,7 @@ describe("views and deep links", () => {
     render(<ControlPlane />);
     expect(await heading("What would you like to analyze?")).toBeTruthy();
     await waitFor(() => expect(api.getCatalog).toHaveBeenCalledTimes(1));
-    vi.mocked(api.getCatalog).mockResolvedValue({ ...analyticsCatalog(), available: false, error: "unavailable", resources: [], observed: null, enforcement: [] } as never);
+    vi.mocked(api.getCatalog).mockResolvedValue({ ...commerceCatalog(false), error: "unavailable" } as never); // same source as selected (pg_commerce)
     fireEvent.click(screen.getByRole("button", { name: "Diagnostics" }));
     await waitFor(() => expect(api.getCatalog).toHaveBeenCalledTimes(2));
     expect((await screen.findAllByText(/Unavailable/)).length).toBeGreaterThan(0);
@@ -233,6 +233,31 @@ describe("views and deep links", () => {
     fireEvent.click(screen.getByRole("button", { name: "← New analysis" }));
     expect(await heading("What would you like to analyze?")).toBeTruthy();
     expect(window.location.search).toBe("");
+  });
+
+  it.each([
+    ["deep link", (r: RunInfo) => { window.history.replaceState(null, "", `?run=${r.run_id}`); }],
+    ["history", () => { window.history.replaceState(null, "", "?view=history"); }],
+  ] as const)("opening a run by %s selects its recorded source when listed", async (how, setup) => {
+    const u: RunInfo = { ...q, run_id: "run_20260104_120000_aa11", source: "uc_commerce" };
+    vi.mocked(api.listRuns).mockResolvedValue([u, q]);
+    vi.mocked(api.getRun).mockImplementation(async (id) => [u, q].find((r) => r.run_id === id)!);
+    setup(u);
+    render(<ControlPlane />);
+    if (how === "history") fireEvent.click((await screen.findAllByRole("button", { name: "Open" }))[0]);
+    await waitFor(() => expect(api.getCatalog).toHaveBeenLastCalledWith("uc_commerce"));
+    expect(await screen.findByRole("button", { name: /^Reserved Catalog \(v0.6\):/ })).toBeTruthy(); // sidebar card follows the run
+    expect(screen.queryByText(/Profile p_commerce/)).toBeNull();
+  });
+
+  it("a run whose source is not listed keeps the current selection (nothing claimed)", async () => {
+    const u: RunInfo = { ...q, source: "unlisted_src" };
+    vi.mocked(api.getRun).mockResolvedValue(u);
+    window.history.replaceState(null, "", `?run=${u.run_id}`);
+    render(<ControlPlane />);
+    expect(await heading("fixture question")).toBeTruthy();
+    expect(api.getCatalog).not.toHaveBeenCalledWith("unlisted_src");
+    expect(api.getCatalog).toHaveBeenLastCalledWith("pg_commerce");
   });
 
   it("switching the source re-reads that source's catalog and asks with it; an unconfigured one is never sent", async () => {

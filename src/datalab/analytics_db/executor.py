@@ -52,7 +52,8 @@ SOURCES = {
     "revenue_by_product": ["analytics_sp.orders_sp", "analytics_sp.products"],
 }
 
-ErrorCode = Literal["unavailable", "timeout", "unsafe_role", "query_failed", "not_configured", "access_denied"]
+ErrorCode = Literal["unavailable", "timeout", "unsafe_role", "query_failed", "not_configured", "access_denied",
+                    "auth_failed", "auth_expired"]
 
 # Fails closed if the role is not the profile's role, is privileged, or can read any base table directly.
 # By oid: resolving 'sales.orders' by name would itself need USAGE on schema sales.
@@ -105,6 +106,7 @@ class AnalyticsDbError(Exception):
     def __init__(self, code: ErrorCode, message: str):
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.message = message
 
 
 def _validate(template_id: str, params: dict[str, date], limit: int, timeout_ms: int) -> None:

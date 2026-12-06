@@ -1,5 +1,5 @@
 import type { CatalogState } from "@/components/shell/Sidebar";
-import type { GovernanceStatus } from "@/lib/types";
+import type { GovernanceRow, GovernanceStage, GovernanceStatus } from "@/lib/types";
 
 // Fixed, honest statements about what this demo does NOT guarantee. Not derived from the backend on purpose:
 // they describe the limits of the design, and must never be rendered as verified.
@@ -10,47 +10,116 @@ const NOT_VERIFIED = [
   "Built-in functions granted to PUBLIC remain callable; they are bounded by the statement timeout.",
 ];
 
-// Only `verified` and `observed` are green; everything else must never read as a guarantee.
+// Green only for statuses proven live (`enforced` by a probe, `verified` by a check) or seen (`observed`);
+// `enforced` is filled so it reads stronger than `verified`. Everything else must never read as a guarantee.
 const STATUS: Record<GovernanceStatus, { label: string; tone: string; meaning: string }> = {
+  enforced: { label: "Enforced", tone: "strong", meaning: "a live probe tried to break the control and was refused" },
   verified: { label: "Verified", tone: "ok", meaning: "checked live against Unity Catalog just now" },
   observed: { label: "Observed", tone: "ok", meaning: "seen in the live session, not a policy check" },
   configured: { label: "Configured", tone: "neutral", meaning: "set in server configuration, not checked" },
+  experimental: { label: "Experimental", tone: "exp", meaning: "an emulated component, not the production service" },
   not_verified: { label: "Not verified", tone: "bad", meaning: "the check ran and did not confirm the policy" },
   not_enforced: { label: "Not enforced", tone: "warn", meaning: "a known gap: nothing enforces this" },
   unavailable: { label: "Unavailable", tone: "neutral", meaning: "not available, not checked or not implemented" },
 };
 
-/** uc_commerce: the backend's governance rows as served (never invented), with a status legend. */
-function UcGovernance({ rows }: { rows: NonNullable<Exclude<CatalogState, null | "error">["governance"]> }) {
+// Strongest first. An unknown status (newer server) sorts last and renders as "bad": never a guarantee.
+const ORDER: GovernanceStatus[] = ["enforced", "verified", "observed", "configured", "experimental", "not_enforced", "not_verified", "unavailable"];
+const rank = (s: string) => { const i = ORDER.indexOf(s as GovernanceStatus); return i < 0 ? ORDER.length : i; };
+
+/** A stage is a mix of checks, not one state: [status, count] for each status present, strongest first. */
+export function statusBreakdown(rows: GovernanceRow[]): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.status, (counts.get(r.status) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => rank(a) - rank(b));
+}
+
+/** A known gap (or an unknown status) in the stage: its card is flagged so it stays visible next to green checks. */
+export const hasGap = (rows: GovernanceRow[]) => rows.some((r) => r.status === "not_enforced" || r.status === "not_verified" || rank(r.status) === ORDER.length);
+
+// The access path a UC read takes; rows without a known stage go to "Other".
+const PATH: { id: GovernanceStage; label: string }[] = [
+  { id: "identity", label: "Identity" },
+  { id: "authorization", label: "Authorization" },
+  { id: "credential", label: "Temporary credential" },
+  { id: "engine", label: "Engine" },
+  { id: "storage", label: "Storage" },
+];
+
+export function byStage(rows: GovernanceRow[]): Record<GovernanceStage, GovernanceRow[]> {
+  const out: Record<GovernanceStage, GovernanceRow[]> = { identity: [], authorization: [], credential: [], engine: [], storage: [], other: [] };
+  for (const r of rows) (out[r.stage && r.stage in out ? r.stage : "other"]).push(r);
+  return out;
+}
+
+const pill = (s: string | null, count?: number) => {
+  const st = s ? STATUS[s as GovernanceStatus] ?? { label: s, tone: "bad" } : { label: "No check served", tone: "neutral" };
+  return <span key={s} className={`pill pill--${st.tone}`} data-status={s ?? undefined}>{count !== undefined ? `${count} ${st.label}` : st.label}</span>;
+};
+
+/** One small pill per status present ("4 Enforced", "1 Configured"); "No check served" when the stage is empty. */
+const Breakdown = ({ rows }: { rows: GovernanceRow[] }) => (
+  <span className="gov-breakdown">{rows.length ? statusBreakdown(rows).map(([s, n]) => pill(s, n)) : pill(null)}</span>
+);
+
+function RowsTable({ rows }: { rows: GovernanceRow[] }) {
   return (
-    <section className="card" aria-labelledby="gov-uc">
-      <h3 className="card__title" id="gov-uc">Unity Catalog checks</h3>
-      <div className="table-wrap">
-        <table className="data-table data-table--compact">
-          <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
-          <tbody>
-            {rows.map((g) => {
-              const st = STATUS[g.status] ?? { label: g.status, tone: "bad" };
-              return (
-                <tr key={g.id} data-gov={g.id}>
-                  <td>{g.label} <span className="muted mono small">{g.id}</span></td>
-                  <td><span className={`pill pill--${st.tone}`}>{st.label}</span></td>
-                  <td>{g.detail}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <h4 className="card__subtitle">Legend</h4>
-      <dl className="kv">
-        {Object.values(STATUS).map((s) => (
-          <div key={s.label} style={{ display: "contents" }}>
-            <dt><span className={`pill pill--${s.tone}`}>{s.label}</span></dt><dd className="muted small">{s.meaning}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+    <div className="table-wrap">
+      <table className="data-table data-table--compact">
+        <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
+        <tbody>
+          {rows.map((g) => (
+            <tr key={g.id} data-gov={g.id}>
+              <td>{g.label} <span className="muted mono small">{g.id}</span></td>
+              <td>{pill(g.status)}</td>
+              <td>{g.detail}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** uc_commerce: the backend's governance rows as served (never invented), grouped along the access path. */
+function UcGovernance({ rows }: { rows: GovernanceRow[] }) {
+  const stages = byStage(rows);
+  return (
+    <>
+      <section className="card" aria-labelledby="gov-uc">
+        <h3 className="card__title" id="gov-uc">Access path: Identity → Authorization → Temporary credential → Engine → Storage</h3>
+        <p className="muted small">
+          Each stage lists how many of its checks are in each state; a stage with a known gap is outlined. v0.6.1 adds storage-level probes (objects read with and without a
+          temporary credential) and an isolated runtime; they appear under Storage and Identity with the state the backend measured.
+        </p>
+        <ol className="gov-path">
+          {PATH.map((p) => (
+            <li key={p.id} className={`gov-path__stage${hasGap(stages[p.id]) ? " gov-path__stage--gap" : ""}`} data-stage={p.id}>
+              <span className="gov-path__name">{p.label}</span>
+              <Breakdown rows={stages[p.id]} />
+              <span className="muted small">{stages[p.id].length} check{stages[p.id].length === 1 ? "" : "s"}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+      {[...PATH, { id: "other" as const, label: "Other" }].filter((p) => stages[p.id].length).map((p) => (
+        <section key={p.id} className={`card${hasGap(stages[p.id]) ? " card--gap" : ""}`} aria-labelledby={`gov-${p.id}`}>
+          <h3 className="card__title" id={`gov-${p.id}`}>{p.label} <Breakdown rows={stages[p.id]} /></h3>
+          <RowsTable rows={stages[p.id]} />
+        </section>
+      ))}
+      <section className="card" aria-labelledby="gov-legend">
+        <h3 className="card__title" id="gov-legend">Legend</h3>
+        <dl className="kv">
+          {Object.values(STATUS).map((s) => (
+            <div key={s.label} style={{ display: "contents" }}>
+              <dt><span className={`pill pill--${s.tone}`}>{s.label}</span></dt><dd className="muted small">{s.meaning}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="muted small">Tokens and credentials are never shown: only their existence, scope and expiry as the backend reports them.</p>
+      </section>
+    </>
   );
 }
 
@@ -76,7 +145,10 @@ export function Governance({ catalog, sourceLabel }: { catalog: CatalogState; so
         {ready ? (
           <dl className="kv">
             {uc && (
-              <><dt>Mechanism</dt><dd>Unity Catalog OSS authorization (grants, temporary table credentials); DuckDB reads the authorized Delta snapshot</dd></>
+              <>
+                <dt>Mechanism</dt><dd>Unity Catalog OSS authorization (grants) and per-table temporary READ credentials, checked again by storage</dd>
+                {ready.engine && <><dt>Engine</dt><dd className="mono">{ready.engine.name}{ready.available && ready.engine.native !== null ? (ready.engine.native ? " (native)" : " (mediated)") : " (not checked)"}</dd></>}
+              </>
             )}
             <dt>Profile</dt><dd>{ready.profile.id}</dd>
             <dt>Role</dt><dd className="mono">{ready.profile.role}</dd>

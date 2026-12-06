@@ -128,7 +128,7 @@ export interface AnalyticsCatalog {
   source?: string;
   profile: AnalyticsProfile;
   // `preview`, `sources`, `observed` and `enforcement` are optional: absent on older servers.
-  resources: { name: string; comment?: string | null; columns: { name: string; type: string }[]; preview?: boolean }[];
+  resources: { name: string; comment?: string | null; columns: { name: string; type: string }[]; preview?: boolean; storage_location?: string }[];
   // v0.4 (pg_fixture) only; the commerce catalog serves `semantic` + `suggested` instead.
   metric?: { id: string; label: string; definition: string; period: string; currency: string; sources?: string[] };
   examples?: string[];
@@ -142,10 +142,19 @@ export interface AnalyticsCatalog {
   /** uc_commerce only (contract analytics-004 C5): what UC lists to the runtime principal. */
   discovered?: { catalogs: { name: string; comment: string | null }[]; schemas: { full_name: string; comment: string | null }[] };
   /** uc_commerce only: fixed rows, each with the status the backend determined. */
-  governance?: { id: string; label: string; status: GovernanceStatus; detail: string }[];
+  governance?: GovernanceRow[];
+  /** uc_commerce only (analytics-005): the read engine as served; `native` null = not checked (catalog unavailable). */
+  engine?: { name: string; native: boolean | null };
+  /** uc_commerce only: when the data snapshot was exported; null = not available. */
+  snapshot?: { exported_at: string | null };
 }
 
-export type GovernanceStatus = "configured" | "observed" | "verified" | "not_verified" | "not_enforced" | "unavailable";
+/** `enforced` = proven by a live probe; `experimental` = emulated component (e.g. STS). */
+export type GovernanceStatus =
+  | "configured" | "observed" | "verified" | "enforced" | "not_verified" | "not_enforced" | "unavailable" | "experimental";
+export type GovernanceStage = "identity" | "authorization" | "credential" | "engine" | "storage" | "other";
+/** `stage` absent on v0.6 servers (rendered under "other"). */
+export interface GovernanceRow { id: string; stage?: GovernanceStage; label: string; status: GovernanceStatus; detail: string }
 
 export interface AnalyticsPreview {
   resource: string;
@@ -235,7 +244,10 @@ export interface IntentV2 {
 
 export interface QueryRecordV2 {
   purpose: string; // "answer" | "total" (query); the verification artifact uses its own purposes
+  /** Governed builder SQL. */
   sql: string;
+  /** uc_commerce only (analytics-005): the DuckDB SQL actually run, after dialect translation. */
+  executed_sql?: string;
   params: Record<string, unknown>;
   sources: string[];
   columns: string[];

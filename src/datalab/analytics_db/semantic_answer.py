@@ -57,8 +57,9 @@ MESSAGES = {
     "invalid_range": "O início do intervalo vem depois do fim.",
 }
 ANSWERED = "Resposta calculada com consultas somente leitura no perfil commerce_analyst (regiões autorizadas)."
-ANSWERED_UC = ("Resposta calculada pelo DuckDB sobre o snapshot Delta do Unity Catalog, com acesso a cada tabela decidido "
-               "pelo Unity Catalog para o principal de runtime (regiões autorizadas).")
+ANSWERED_UC = ("Resposta calculada pelo DuckDB (extensão unity_catalog) sobre o snapshot Delta do Unity Catalog, lido do "
+               "object storage com credenciais temporárias emitidas pelo Unity Catalog para o principal de runtime "
+               "(regiões autorizadas).")
 
 
 def scope_key(intent: dict) -> str:
