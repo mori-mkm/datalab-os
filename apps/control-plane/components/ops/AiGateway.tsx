@@ -73,6 +73,7 @@ function Overview({ data }: { data: GatewayOverview }) {
             <dt>Principals observed</dt><dd className="mono">{show(observed)}</dd>
           </dl>
         )}
+        <p className="muted small">Counts cover retained audit records and pending aggregated rate-limit denials, not lifetime totals.</p>
         <h4 className="card__subtitle">Services</h4>
         {data.servers?.length ? (
           <ul className="plain">
@@ -217,7 +218,7 @@ function Audit({ data, focusCall, onClearFocus, onOpenRun }: { data: GatewayOver
     </label>
   );
   return (
-    <Card id="audit" title="Audit (append-only by convention, not tamper-evident; arguments are not stored)">
+    <Card id="audit" title="Audit (rolling local records, not tamper-evident; arguments are not stored)">
       <div className="row" style={{ flexWrap: "wrap", marginBottom: 8 }}>
         {select("principal", "Principal", (data?.principals ?? []).map((p) => p.id))}
         {select("tool", "Tool", (data?.tools ?? []).map((t) => t.name))}
@@ -236,7 +237,7 @@ function Audit({ data, focusCall, onClearFocus, onOpenRun }: { data: GatewayOver
                 <td className="small">{show(r.client)}</td>
                 <td className="mono">{show(r.tool)}</td>
                 <td><span className={`pill pill--${r.decision === "allow" ? "ok" : "bad"}`}>{show(r.decision)}</span></td>
-                <td className="small">{show(r.reason)}{r.error_code ? ` (${r.error_code})` : ""}</td>
+                <td className="small">{show(r.reason)}{r.error_code ? ` (${r.error_code})` : ""}{r.rate_limited_suppressed_before ? ` · ${r.rate_limited_suppressed_before} earlier rate-limited calls aggregated` : ""}{r.suppressed_before ? ` · ${r.suppressed_before} earlier unauthenticated calls aggregated` : ""}</td>
                 <td>{show(r.status)}</td>
                 <td>{ms(r.duration_ms)}</td>
                 <td className="mono small">{show(r.correlation_id)}</td>

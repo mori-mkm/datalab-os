@@ -378,6 +378,8 @@ export interface AuditRecord {
   run_id?: string | null;
   result_rows?: number | null;
   args_digest?: string | null;
+  suppressed_before?: number;
+  rate_limited_suppressed_before?: number;
 }
 
 /** C3 POST /api/gateway/call envelope. */

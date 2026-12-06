@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -179,11 +180,9 @@ def _ollama(settings) -> dict:
 def audit(request: Request, _: str = Depends(operator), limit: int = Query(100, ge=1, le=500),
           principal: str | None = None, tool: str | None = None, decision: str | None = None) -> list[dict]:
     """Newest first."""
-    out = []
-    for record in reversed(_gateway(request).read_audit()):
+    out = deque(maxlen=limit)
+    for record in _gateway(request).iter_audit():
         if ((principal is None or record.get("principal") == principal) and (tool is None or record.get("tool") == tool)
                 and (decision is None or record.get("decision") == decision)):
             out.append(record)
-            if len(out) == limit:
-                break
-    return out
+    return list(reversed(out))

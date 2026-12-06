@@ -17,7 +17,6 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +27,7 @@ import yaml
 
 from datalab.config import Settings
 from datalab.gateway.registry import TOOLS
+from datalab.gateway.hardening import BoundedAuditLog, BoundedExecutor, ExecutorSaturated
 from datalab.services.run_service import RunService
 
 DEFAULT_LIMITS = {"calls_per_min": 30, "run_analysis_per_min": 10, "concurrent_runs": 2, "runs_per_hour": 20,
@@ -172,12 +172,12 @@ class Gateway:
         self.policy = load_policy(settings.gateway_policy)
         self.audit_path = settings.workspace_dir / "gateway" / "audit.jsonl"
         self.lock = threading.Lock()  # rate windows, run admission
-        self._audit_lock = threading.Lock()
+        self._audit_log = BoundedAuditLog(self.audit_path)
         self._windows: dict[tuple, deque] = defaultdict(deque)
         self._sessions: dict[str, tuple[str, float, str]] = {}  # sid -> (principal, expiry, token sha256)
         self._suppressed = 0  # unauthenticated attempts not written (throttled)
-        # ponytail: a timed-out tool keeps running in its worker thread (Python cannot kill it); bounded pool.
-        self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="gateway-tool")
+        # Running Python threads cannot be killed safely; their admission slot stays occupied until completion.
+        self._pool = BoundedExecutor(max_workers=8)
 
     # ---------- authentication ----------
 
@@ -286,10 +286,14 @@ class Gateway:
             if "source" in args:
                 ctx["source"] = args["source"]
                 handlers.check_source(self, principal, args["source"])  # before any executor or RunService
-            future = self._pool.submit(getattr(handlers, tool), self, principal, args, ctx)
+            try:
+                future = self._pool.submit(getattr(handlers, tool), self, principal, args, ctx)
+            except ExecutorSaturated:
+                raise ToolError("limit_exceeded", "gateway workers busy; retry later") from None
             try:
                 raw = future.result(timeout=spec["timeout_s"])
             except FutureTimeout:
+                future.cancel()  # only pending work can be cancelled; running work retains its slot
                 raise ToolError("timeout", f"tool exceeded {spec['timeout_s']} s") from None
             result, rows = guard(raw, limits)
         except ToolError as exc:
@@ -315,11 +319,7 @@ class Gateway:
         record = {"ts": datetime.now(timezone.utc).isoformat(), **record}
         if isinstance(record.get("tool"), str):
             record["tool"] = record["tool"][:64]
-        line = json.dumps(scrub(record), ensure_ascii=False, default=str)
-        with self._audit_lock:
-            self.audit_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.audit_path.open("a", encoding="utf-8") as f:
-                f.write(line + "\n")
+        self._audit_log.append(scrub(record))
 
     def audit_unauthenticated(self, path: str, code: str, peer: str | None = None) -> None:
         """At most 30 records/min per peer; the rest are counted and reported on the next record (no flooding)."""
@@ -333,22 +333,29 @@ class Gateway:
                     "status": "error", "error_code": code, "duration_ms": None, "run_id": None, "result_rows": None,
                     "args_digest": None, "question_len": None})
 
+    def iter_audit(self):
+        yield from self._audit_log.records()
+
     def read_audit(self) -> list[dict]:
-        try:
-            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return []
-        out = []
-        for line in lines:
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                continue
-        return out
+        return list(self.iter_audit())
 
     def stats(self) -> dict:
-        records = self.read_audit()
-        durations = sorted(r["duration_ms"] for r in records if isinstance(r.get("duration_ms"), (int, float)))
+        calls = allowed = denied = errors = 0
+        principals, durations = set(), []
+        for record in self.iter_audit():
+            aggregated = record.get("rate_limited_suppressed_before", 0) + record.get("suppressed_before", 0)
+            calls += 1 + aggregated
+            allowed += record.get("decision") == "allow"
+            denied += (record.get("decision") == "deny") + aggregated
+            errors += record.get("decision") == "allow" and record.get("status") == "error"
+            if isinstance(record.get("duration_ms"), (int, float)):
+                durations.append(record["duration_ms"])
+            if record.get("principal"):
+                principals.add(record["principal"])
+        # Pending aggregated denials have no individual latency sample.
+        pending = self._audit_log.pending_count()
+        calls += pending
+        denied += pending
 
         def pct(q: float) -> float | None:
             if not durations:
@@ -357,11 +364,8 @@ class Gateway:
                 return durations[0]
             return round(statistics.quantiles(durations, n=100, method="inclusive")[int(q) - 1], 1)
 
-        return {"calls": len(records), "allowed": sum(r.get("decision") == "allow" for r in records),
-                "denied": sum(r.get("decision") == "deny" for r in records),
-                "errors": sum(r.get("decision") == "allow" and r.get("status") == "error" for r in records),
-                "p50_ms": pct(50), "p95_ms": pct(95),
-                "principals_observed": len({r["principal"] for r in records if r.get("principal")})}
+        return {"calls": calls, "allowed": allowed, "denied": denied, "errors": errors,
+                "p50_ms": pct(50), "p95_ms": pct(95), "principals_observed": len(principals)}
 
 
 def _digest(arguments: Any) -> dict:
